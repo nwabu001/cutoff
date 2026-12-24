@@ -8,7 +8,7 @@ Live app, write-up and demo video: links coming before the challenge closes.
 
 ## The problem
 
-"Entries close December 27, 2026 at 11:59 PM PST" is Monday morning in Lagos. "AoE" is twelve hours behind UTC. Eligibility hides on a separate rules page, and "students only" or "residents of X cannot receive prizes" shows up after the project is built. People who enter a lot of hackathons lose entries to this every month.
+"Entries close December 27, 2026 at 11:59 PM PST" is Monday morning in Nigeria. "AoE" is twelve hours behind UTC. Eligibility hides on a separate rules page, and "students only" or "residents of X cannot receive prizes" shows up after the project is built. People who enter a lot of hackathons lose entries to this every month.
 
 ## What it does
 
