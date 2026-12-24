@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanDsn } from '../src/config.js';
+import { costUsd } from '../src/llm.js';
 import { resolveDeadline, parseZone } from '../src/tools/deadline.js';
 import { checkEligibility } from '../src/tools/eligibility.js';
 import { isPrivateAddress, validateUrl, fetchHtml } from '../src/tools/fetchPage.js';
@@ -115,4 +116,10 @@ test('a badly pasted Sentry DSN counts as not set', () => {
   assert.equal(cleanDsn(' https://abc@o1.ingest.sentry.io/2 '), 'https://abc@o1.ingest.sentry.io/2');
   assert.equal(cleanDsn('//abc@o1.ingest.sentry.io/2'), '');
   assert.equal(cleanDsn(''), '');
+});
+
+test('cached input tokens are priced at the cached rate', () => {
+  assert.equal(costUsd(1_000_000, 0).toFixed(2), '0.33');
+  assert.equal(costUsd(1_000_000, 0, 1_000_000).toFixed(2), '0.17');
+  assert.equal(costUsd(1_000_000, 1_000_000, 500_000).toFixed(2), '0.96');
 });

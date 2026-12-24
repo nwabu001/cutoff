@@ -70,6 +70,7 @@ for (let rep = 1; rep <= repeats; rep++) {
         model_calls: out.stats.model_calls,
         tool_calls: out.stats.tool_calls,
         input_tokens: out.stats.input_tokens,
+        cached_input_tokens: out.stats.cached_input_tokens,
         output_tokens: out.stats.output_tokens,
         cost_usd: out.stats.cost_usd,
         seconds: Math.round(out.stats.total_ms / 100) / 10,
@@ -115,12 +116,12 @@ console.table(summary);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const outDir = path.join(here, 'results');
 fs.mkdirSync(outDir, { recursive: true });
-const meta = { at: new Date().toISOString(), model: config.llm.model, base_url: config.llm.baseURL, profile, repeats, price_per_m: { input: config.llm.priceInPerM, output: config.llm.priceOutPerM } };
+const meta = { at: new Date().toISOString(), model: config.llm.model, base_url: config.llm.baseURL, profile, repeats, price_per_m: { input: config.llm.priceInPerM, cached_input: config.llm.priceCachedInPerM, output: config.llm.priceOutPerM } };
 fs.writeFileSync(path.join(outDir, `bench-${stamp}.json`), JSON.stringify({ meta, summary, rows }, null, 2));
 const md = [
   `# Cutoff bench, ${meta.at}`,
   '',
-  `Model: \`${meta.model}\` · ${rows.length} runs · prices used for cost: $${meta.price_per_m.input}/M in, $${meta.price_per_m.output}/M out`,
+  `Model: \`${meta.model}\` · ${rows.length} runs · prices used for cost: $${meta.price_per_m.input}/M in, $${meta.price_per_m.cached_input}/M cached in, $${meta.price_per_m.output}/M out`,
   '',
   '| Strategy | Runs | Failed | Deadlines right | Verdicts right | Avg input tokens | Avg output tokens | Avg seconds | Avg cost (USD) | Broken tool calls |',
   '|---|---|---|---|---|---|---|---|---|---|',

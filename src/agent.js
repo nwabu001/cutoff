@@ -128,6 +128,7 @@ function newStats() {
     tool_calls: 0,
     input_tokens: 0,
     output_tokens: 0,
+    cached_input_tokens: 0,
     cost_usd: 0,
     model_ms: 0,
     tool_ms: 0,
@@ -196,6 +197,7 @@ export async function runScout(opts) {
           }
           stats.model_calls++;
           stats.input_tokens += res.inputTokens;
+          stats.cached_input_tokens += res.cachedTokens;
           stats.output_tokens += res.outputTokens;
           stats.cost_usd += res.cost;
           stats.model_ms += res.ms;

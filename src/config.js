@@ -33,6 +33,7 @@ export const config = {
     timeoutMs: num(process.env.LLM_TIMEOUT_MS, 60000),
     // USD per 1M tokens, used for our own cost estimate (Sentry also prices known models).
     priceInPerM: num(process.env.LLM_PRICE_INPUT_PER_M, 0.33),
+    priceCachedInPerM: num(process.env.LLM_PRICE_CACHED_INPUT_PER_M, 0.17),
     priceOutPerM: num(process.env.LLM_PRICE_OUTPUT_PER_M, 0.71),
   },
 

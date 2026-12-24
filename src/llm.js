@@ -20,8 +20,10 @@ export function resetClient() {
   client = undefined;
 }
 
-export function costUsd(inputTokens, outputTokens) {
-  return (inputTokens * config.llm.priceInPerM + outputTokens * config.llm.priceOutPerM) / 1_000_000;
+/** Cached input tokens are part of inputTokens, but the provider bills them at a lower rate. */
+export function costUsd(inputTokens, outputTokens, cachedTokens = 0) {
+  const fresh = inputTokens - cachedTokens;
+  return (fresh * config.llm.priceInPerM + cachedTokens * config.llm.priceCachedInPerM + outputTokens * config.llm.priceOutPerM) / 1_000_000;
 }
 
 const tokenParam = process.env.LLM_TOKEN_PARAM === 'max_completion_tokens' ? 'max_completion_tokens' : 'max_tokens';
@@ -43,14 +45,15 @@ export async function chat({ messages, tools, toolChoice, signal }) {
   const usage = res.usage || {};
   const inputTokens = usage.prompt_tokens || 0;
   const outputTokens = usage.completion_tokens || 0;
+  const cachedTokens = usage.prompt_tokens_details?.cached_tokens || 0;
   return {
     message: res.choices?.[0]?.message || { role: 'assistant', content: '' },
     finishReason: res.choices?.[0]?.finish_reason || 'unknown',
     model: res.model || config.llm.model,
     inputTokens,
     outputTokens,
-    cachedTokens: usage.prompt_tokens_details?.cached_tokens || 0,
-    cost: costUsd(inputTokens, outputTokens),
+    cachedTokens,
+    cost: costUsd(inputTokens, outputTokens, cachedTokens),
     ms: Date.now() - started,
   };
 }
