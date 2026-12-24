@@ -12,6 +12,8 @@ import { fetchHtml } from './tools/fetchPage.js';
 import { extractPage, focusText, rankLinks, estimateTokens } from './tools/extract.js';
 import { resolveDeadline, formatLocal } from './tools/deadline.js';
 import { checkEligibility } from './tools/eligibility.js';
+import { allowedPages, NOT_LINKED } from './tools/allowedPages.js';
+import { linksInText } from './tools/pastedText.js';
 import { submitReportTool, validateReport, eligibilityFactsSchema, allowNulls, dropNulls } from './report.js';
 import { agentSpan, toolSpan, setToolResult, markError, startConversation, clip } from './tracing.js';
 
@@ -77,7 +79,7 @@ function systemPrompt(strategy) {
   }
   return [
     ...common,
-    'Workflow: fetch_page the URL. Fetch at most two more pages, and never the same page twice.',
+    'Workflow: fetch_page the URL. Fetch at most two more pages, only from links on pages you have read, and never the same page twice.',
     'Then call resolve_deadline with the exact deadline phrase, and check_eligibility with the facts you found. You may call both in the same turn.',
     'Never compute dates or timezones yourself. Finish by calling submit_report exactly once; do not answer in plain text.',
   ].join('\n');
@@ -138,6 +140,7 @@ function newStats() {
     repaired_tool_calls: 0,
     duplicate_fetches: 0,
     rejected_tool_calls: 0,
+    blocked_fetches: 0,
     nudges: 0,
     errors: [],
   };
@@ -145,7 +148,7 @@ function newStats() {
 
 /**
  * Run the scout agent.
- * @param {{ url: string, profile?: object, strategy?: 'baseline'|'optimized', conversationId?: string, userId?: string, onEvent?: (e: object) => void, signal?: AbortSignal, now?: string }} opts
+ * @param {{ url: string, pageText?: string, profile?: object, strategy?: 'baseline'|'optimized', conversationId?: string, userId?: string, onEvent?: (e: object) => void, signal?: AbortSignal, now?: string }} opts
  */
 export async function runScout(opts) {
   const strategy = opts.strategy || config.agent.strategy;
@@ -168,6 +171,9 @@ export async function runScout(opts) {
       ];
       const fetched = new Map();
       const pages = [];
+      const allowed = allowedPages(opts.url);
+      const pageText = opts.pageText || '';
+      let startError = null;
       let toolTimezoneHint = '';
       let resolved = null;
       let eligibility = null;
@@ -177,13 +183,17 @@ export async function runScout(opts) {
       try {
         for (let step = 1; step <= maxSteps && !report; step++) {
           if (opts.signal?.aborted) throw Object.assign(new Error('Cancelled.'), { code: 'cancelled' });
-          const lastChance = strategy === 'optimized' && step === maxSteps;
+          // Ask for the report one step before the end, so a bad answer can still be corrected.
+          const lastChance = strategy === 'optimized' && step >= maxSteps - 1;
+          // A long page is trimmed, and a model that wants the rest can ask for it forever. Take the tool away.
+          const doneFetching = strategy === 'optimized' && (stats.duplicate_fetches >= 2 || stats.fetches >= config.agent.maxFetches);
+          const offered = doneFetching ? tools.filter((t) => t.function.name !== 'fetch_page') : tools;
           const toolChoice = lastChance ? { type: 'function', function: { name: 'submit_report' } } : 'auto';
 
           emit({ type: 'step', kind: 'model', step, status: 'running', name: config.llm.model });
           let res;
           try {
-            res = await chat({ messages, tools, toolChoice, signal: opts.signal });
+            res = await chat({ messages, tools: offered, toolChoice, signal: opts.signal });
           } catch (err) {
             // The provider checked the model's tool call against the schema and refused it.
             // Tell the model what was wrong and let it try again, instead of failing the run.
@@ -248,11 +258,16 @@ export async function runScout(opts) {
 
               if (name === 'fetch_page') {
                 const target = String(args.url || '');
+                if (!allowed.has(target)) {
+                  stats.blocked_fetches++;
+                  markError(tspan, 'link_not_on_page', target);
+                  return { error: 'link_not_on_page', detail: `${NOT_LINKED} The user's link is ${opts.url}` };
+                }
                 if (strategy === 'optimized') {
                   if (fetched.has(target)) {
                     stats.duplicate_fetches++;
                     tspan?.setAttribute('cutoff.duplicate_fetch', true);
-                    return { note: 'You already fetched this page. Reuse the content above.' };
+                    return { note: 'You already have this page above. Fetching it again returns nothing new, even if it was trimmed. Work with what you have: resolve_deadline, check_eligibility, then submit_report.' };
                   }
                   if (stats.fetches >= config.agent.maxFetches) {
                     markError(tspan, 'fetch_budget_exceeded');
@@ -261,6 +276,16 @@ export async function runScout(opts) {
                 }
                 stats.fetches++;
                 fetched.set(target, true);
+                if (pageText && allowed.isStart(target)) {
+                  const focused = focusText(pageText, FOCUS_CHARS);
+                  const payload = { url: opts.url, note: 'The site blocked this page, so the user pasted its text.', text: focused.text, text_was_trimmed: focused.truncated };
+                  const sent = JSON.stringify(payload).length;
+                  stats.page_chars_sent += sent;
+                  tspan?.setAttributes({ 'cutoff.page_source': 'pasted', 'cutoff.chars_sent_to_model': sent, 'cutoff.text_chars_extracted': pageText.length });
+                  allowed.add(linksInText(pageText));
+                  pages.push({ url: opts.url, title: '', chars: sent, text: pageText });
+                  return payload;
+                }
                 try {
                   const page = await fetchHtml(target, { useCache: strategy === 'optimized' });
                   tspan?.setAttribute('cutoff.http_status', page.status);
@@ -271,9 +296,11 @@ export async function runScout(opts) {
                     stats.page_chars_sent += html.length;
                     tspan?.setAttribute('cutoff.chars_sent_to_model', html.length);
                     pages.push({ url: page.finalUrl, title: '', chars: html.length });
+                    allowed.add([page.finalUrl, ...extractPage(page.html, page.finalUrl).links.map((l) => l.href)]);
                     return { url: page.finalUrl, status: page.status, html };
                   }
                   const ex = extractPage(page.html, page.finalUrl);
+                  allowed.add([page.finalUrl, ...ex.links.map((l) => l.href)]);
                   const focused = focusText(ex.text, FOCUS_CHARS);
                   const payload = {
                     url: page.finalUrl,
@@ -293,6 +320,7 @@ export async function runScout(opts) {
                 } catch (err) {
                   markError(tspan, err.code || 'fetch_failed', err.message);
                   stats.errors.push({ tool: name, code: err.code || 'fetch_failed', message: err.message, url: target });
+                  if (allowed.isStart(target)) startError = err;
                   return { error: err.code || 'fetch_failed', detail: err.message };
                 }
               }
@@ -316,6 +344,10 @@ export async function runScout(opts) {
               }
 
               if (name === 'submit_report') {
+                if (strategy === 'optimized' && !pages.length) {
+                  markError(tspan, 'page_not_read');
+                  return { error: 'page_not_read', detail: `Read the page first: call fetch_page with ${opts.url}` };
+                }
                 const errors = validateReport(args, { baseline: strategy === 'baseline' });
                 if (errors.length && strategy === 'optimized') {
                   stats.broken_tool_calls++;
@@ -344,11 +376,14 @@ export async function runScout(opts) {
           // The optimized agent runs independent tool calls at the same time.
           const results = strategy === 'optimized' ? await Promise.all(calls.map(runOne)) : await calls.reduce(async (acc, c) => [...(await acc), await runOne(c)], Promise.resolve([]));
           for (const { call, text } of results) messages.push({ role: 'tool', tool_call_id: call.id, content: text });
+
+          // Without the main page there are no facts and no links to follow, so stop instead of guessing.
+          if (startError && !pages.length) throw pageUnreadable(opts.url, startError);
         }
 
         if (!report) throw Object.assign(new Error(`No report after ${maxSteps} steps.`), { code: 'max_steps' });
 
-        const final = finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, url: opts.url, unread: stats.errors.filter((e) => e.tool === 'fetch_page') });
+        const final = finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, url: opts.url, unread: stats.errors.filter((e) => e.tool === 'fetch_page'), pasted: Boolean(pageText) });
         const summary = summarize(stats, started);
         span?.setAttributes({
           'cutoff.model_calls': stats.model_calls,
@@ -359,6 +394,8 @@ export async function runScout(opts) {
           'cutoff.page_chars_sent': stats.page_chars_sent,
           'cutoff.broken_tool_calls': stats.broken_tool_calls,
           'cutoff.rejected_tool_calls': stats.rejected_tool_calls,
+          'cutoff.blocked_fetches': stats.blocked_fetches,
+          'cutoff.page_source': pageText ? 'pasted' : 'fetched',
           'cutoff.verdict': final.eligibility?.verdict || 'none',
           'cutoff.deadline_utc': final.deadline?.deadline_utc || 'none',
           'cutoff.deadline_source': final.deadline?.computed_by || 'none',
@@ -371,13 +408,20 @@ export async function runScout(opts) {
       } catch (err) {
         const code = err.code || err.status || 'agent_error';
         markError(span, String(code), err.message);
-        Sentry.captureException(err, { tags: { 'cutoff.strategy': strategy, 'cutoff.error_code': String(code) } });
-        const out = { ok: false, conversationId, strategy, error: { code: String(code), message: friendlyError(err) }, stats: summarize(stats, started) };
+        // A site that refuses robots is not a bug in Cutoff: the trace keeps it, but it opens no issue.
+        if (code !== 'page_unreadable') Sentry.captureException(err, { tags: { 'cutoff.strategy': strategy, 'cutoff.error_code': String(code) } });
+        const out = { ok: false, conversationId, strategy, error: { code: String(code), message: friendlyError(err), ...(err.canPaste ? { can_paste: true } : {}) }, stats: summarize(stats, started) };
         emit({ type: 'error', ...out });
         return out;
       }
     });
   });
+}
+
+function pageUnreadable(url, cause) {
+  const host = new URL(url).host;
+  const why = /^http_(401|403|429|451)$/.test(cause.code) ? `${host} does not let Cutoff read this page (HTTP ${cause.code.slice(5)}).` : `Cutoff could not read this page. ${cause.message}`;
+  return Object.assign(new Error(why), { code: 'page_unreadable', canPaste: !['blocked_host', 'invalid_url'].includes(cause.code) });
 }
 
 function isRejectedToolCall(err) {
@@ -396,9 +440,10 @@ function summarize(stats, started) {
   return { ...stats, cost_usd: Number(stats.cost_usd.toFixed(6)), total_ms: Date.now() - started };
 }
 
-function finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, url, unread = [] }) {
+function finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, url, unread = [], pasted = false }) {
   const r = { ...report, url };
   if (strategy === 'optimized') {
+    if (pasted) r.warnings = ['Cutoff read the text you pasted, not the live page. Check the page for later changes.', ...(Array.isArray(r.warnings) ? r.warnings : [])];
     // Say so when a page could not be read, whatever the model claims about its confidence.
     if (unread.length) {
       const list = [...new Set(unread.map((e) => e.url))].join(', ');

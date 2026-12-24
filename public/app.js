@@ -36,7 +36,7 @@ if (!userId) {
   userId = `anon_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
   store.set('uid', userId);
 }
-let current = null; // { report, conversationId, url, history }
+let current = null; // { report, conversationId, url, pageText, history }
 let ticker = null;
 
 const COUNTRIES = ['Nigeria', 'Ghana', 'Kenya', 'South Africa', 'Egypt', 'Morocco', 'Rwanda', 'Uganda', 'Tanzania', 'Ethiopia', 'Cameroon', 'Senegal', "Cote d'Ivoire", 'United States', 'Canada', 'Mexico', 'Brazil', 'Argentina', 'Colombia', 'Chile', 'Peru', 'United Kingdom', 'Ireland', 'France', 'Germany', 'Netherlands', 'Belgium', 'Spain', 'Portugal', 'Italy', 'Switzerland', 'Austria', 'Sweden', 'Norway', 'Denmark', 'Finland', 'Poland', 'Czechia', 'Romania', 'Ukraine', 'Turkey', 'Israel', 'United Arab Emirates', 'Saudi Arabia', 'Qatar', 'Pakistan', 'India', 'Bangladesh', 'Sri Lanka', 'Nepal', 'China', 'Hong Kong', 'Taiwan', 'Japan', 'South Korea', 'Singapore', 'Malaysia', 'Indonesia', 'Philippines', 'Vietnam', 'Thailand', 'Australia', 'New Zealand'];
@@ -140,12 +140,31 @@ $('#scout-form').addEventListener('submit', async (e) => {
   await scout(url);
 });
 
+/* Shown when a site refuses robots: the user pastes what they can see. */
+function showPasteBox(url) {
+  $('#paste-box').dataset.url = url;
+  $('#paste-open').href = safeHref(url);
+  $('#paste-box').hidden = false;
+  $('#notice').scrollIntoView?.({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+$('#paste-text').addEventListener('input', (e) => {
+  $('#paste-full').hidden = e.target.value.length < e.target.maxLength;
+});
+$('#paste-box').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('#paste-text').value.trim();
+  if (text) await scout($('#paste-box').dataset.url, text);
+});
+
 let activeController = null;
-async function scout(url) {
+async function scout(url, pageText) {
   activeController?.abort();
   const controller = new AbortController();
   activeController = controller;
   hideNotice();
+  $('#paste-box').hidden = true;
+  if (!pageText) $('#paste-text').value = '';
+  $('#paste-full').hidden = true;
   $('#how').hidden = true;
   $('#workspace').hidden = false;
   $('#timeline').innerHTML = '';
@@ -167,7 +186,7 @@ async function scout(url) {
     const res = await fetch('/api/scout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, profile, strategy: profile.strategy, userId }),
+      body: JSON.stringify({ url, pageText, profile, strategy: profile.strategy, userId }),
       signal: controller.signal,
     });
     if (!res.ok || !res.body) {
@@ -192,11 +211,12 @@ async function scout(url) {
         if (ev.type === 'step') onStep(ev);
         if (ev.type === 'done') {
           finished = true;
-          onDone(ev, url);
+          onDone(ev, url, pageText);
         }
         if (ev.type === 'error') {
           finished = true;
-          onFail(ev);
+          onFail(ev, url);
+          if (pageText) $('#paste-box').hidden = false;
         }
       }
     }
@@ -208,11 +228,13 @@ async function scout(url) {
         setRunState(timedOut ? 'timed out' : 'stopped', 'bad');
         $('#skeleton').hidden = true;
         showNotice(timedOut ? 'The agent took too long, so Cutoff stopped it. Try again, or try the official rules page directly.' : 'Stopped. Paste a link to start again.', timedOut);
+        if (pageText) $('#paste-box').hidden = false;
       }
     } else {
       setRunState('failed', 'bad');
       $('#skeleton').hidden = true;
       showNotice(networkMessage(err), true);
+      if (pageText) $('#paste-box').hidden = false; // keep what was pasted
     }
   } finally {
     clearTimeout(slowTimer);
@@ -258,7 +280,7 @@ function onStep(ev) {
     <span class="meta">${esc(meta.join(' · '))}</span>`;
 }
 
-function onDone(ev, url) {
+function onDone(ev, url, pageText) {
   setRunState('done', 'ok');
   const s = ev.stats;
   const stats = [
@@ -276,14 +298,15 @@ function onDone(ev, url) {
   if (s.repaired_tool_calls) extra.push(`${s.repaired_tool_calls} repaired`);
   if (s.duplicate_fetches) extra.push(`${s.duplicate_fetches} repeat fetch(es) skipped`);
   $('#trace-foot').textContent = `Agent: ${ev.strategy === 'baseline' ? 'first version' : 'current'} · conversation ${ev.conversationId}${extra.length ? ` · ${extra.join(', ')}` : ''}`;
-  current = { report: ev.report, conversationId: ev.conversationId, url, history: [] };
+  current = { report: ev.report, conversationId: ev.conversationId, url, pageText, history: [] };
   renderReport(current);
 }
 
-function onFail(ev) {
+function onFail(ev, url) {
   setRunState('failed', 'bad');
   $('#skeleton').hidden = true;
   showNotice(ev.error?.message || 'The agent could not finish.', true);
+  if (ev.error?.can_paste) showPasteBox(url);
 }
 
 /* ---------- report ---------- */
@@ -463,7 +486,7 @@ async function ask(question) {
     const res = await fetch('/api/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: current.url, report: current.report, question, history: current.history, profile, conversationId: current.conversationId, userId }),
+      body: JSON.stringify({ url: current.url, pageText: current.pageText, report: current.report, question, history: current.history, profile, conversationId: current.conversationId, userId }),
     });
     const j = await res.json();
     if (!j.ok) throw new Error(j.error?.message || 'No answer.');
@@ -484,7 +507,7 @@ async function ask(question) {
 /* ---------- queue ---------- */
 function saveToQueue(cur) {
   queue = queue.filter((q) => q.url !== cur.url);
-  queue.push({ url: cur.url, report: cur.report, conversationId: cur.conversationId, history: cur.history || [], savedAt: new Date().toISOString() });
+  queue.push({ url: cur.url, pageText: cur.pageText, report: cur.report, conversationId: cur.conversationId, history: cur.history || [], savedAt: new Date().toISOString() });
   store.set('queue', queue);
   renderQueue();
   toast('Saved to your queue');
@@ -536,13 +559,15 @@ function renderQueue() {
       if (!q) return;
       showScout();
       $('#how').hidden = true;
+      $('#paste-box').hidden = true;
+      hideNotice();
       $('#workspace').hidden = false;
       $('#timeline').innerHTML = '<li><span class="ico tool">↺</span><span class="what"><b>saved</b><small>Opened from your queue</small></span><span class="meta"></span></li>';
       $('#run-stats').hidden = true;
       $('#trace-foot').textContent = '';
       setRunState('saved', 'ok');
       $('#url').value = q.url;
-      current = { report: q.report, conversationId: q.conversationId, url: q.url, history: q.history || [] };
+      current = { report: q.report, conversationId: q.conversationId, url: q.url, pageText: q.pageText, history: q.history || [] };
       renderReport(current);
     }),
   );

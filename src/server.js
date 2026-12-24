@@ -8,12 +8,13 @@ import { config, llmConfigured } from './config.js';
 import { runScout } from './agent.js';
 import { runFollowUp } from './ask.js';
 import { validateUrl } from './tools/fetchPage.js';
+import { cleanPastedText, MIN_PASTED_CHARS } from './tools/pastedText.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({ limit: '500kb' }));
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -65,10 +66,15 @@ app.get('/api/config', (_req, res) =>
 
 app.post('/api/scout', rateLimit, async (req, res) => {
   const { url, profile, strategy, userId } = req.body || {};
+  const pageText = cleanPastedText(req.body?.pageText);
   try {
     validateUrl(url);
   } catch (err) {
     res.status(400).json({ error: { code: err.code || 'invalid_url', message: err.message } });
+    return;
+  }
+  if (req.body?.pageText && pageText.length < MIN_PASTED_CHARS) {
+    res.status(400).json({ error: { code: 'page_text_too_short', message: 'That is too short to be the page. Paste all of its text.' } });
     return;
   }
   if (!llmConfigured()) {
@@ -87,6 +93,7 @@ app.post('/api/scout', rateLimit, async (req, res) => {
   try {
     await runScout({
       url,
+      pageText,
       profile: cleanProfile(profile),
       strategy: strategy === 'baseline' ? 'baseline' : strategy === 'optimized' ? 'optimized' : undefined,
       userId: cleanId(userId, 'anon_'),
@@ -120,6 +127,7 @@ app.post('/api/ask', rateLimit, async (req, res) => {
   }
   const out = await runFollowUp({
     url,
+    pageText: cleanPastedText(req.body.pageText),
     report,
     question,
     history: Array.isArray(history) ? history : [],

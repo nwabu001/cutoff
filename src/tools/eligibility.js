@@ -94,8 +94,11 @@ export function checkEligibility(facts = {}, profile = {}) {
     if (Array.isArray(facts.prize_excluded_countries) && inList(country, facts.prize_excluded_countries)) {
       prizesBlocked = true;
       add(false, `You can take part, but people in ${country} cannot receive prizes.`);
+    } else if (facts.prize_allowed_countries?.length && !inList(country, facts.prize_allowed_countries)) {
+      prizesBlocked = true;
+      add(false, `Prizes are only for citizens or residents of: ${facts.prize_allowed_countries.slice(0, 8).join(', ')}.`);
     }
-  } else if (facts.allowed_countries?.length || facts.excluded_countries?.length) {
+  } else if ([facts.allowed_countries, facts.excluded_countries, facts.prize_excluded_countries, facts.prize_allowed_countries].some((list) => list?.length)) {
     unclear = true;
     add(null, 'Country rules apply. Add your country to your profile to check them.');
   }

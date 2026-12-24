@@ -8,7 +8,7 @@ Live app, write-up and demo video: links coming before the challenge closes.
 
 ## The problem
 
-"Entries close December 27, 2026 at 11:59 PM PST" is Monday morning in Nigeria. "AoE" is twelve hours behind UTC. Eligibility hides on a separate rules page, and "students only" or "residents of X cannot receive prizes" shows up after the project is built. People who enter a lot of hackathons lose entries to this every month.
+"Entries close December 27, 2026 at 11:59 PM PST" is Monday morning in Nigeria. "AoE" is twelve hours behind UTC. Eligibility hides on a separate rules page, and "students only" or "residents of X cannot receive prizes" shows up after the project is built. People who enter a lot of hackathons can lose entries to this.
 
 ## What it does
 
@@ -16,9 +16,10 @@ Live app, write-up and demo video: links coming before the challenge closes.
 2. **Never guesses a timezone.** The exact deadline phrase goes to a date engine (PST, PT, ET, AoE, UTC+8, IANA zones, date ranges, missing years), never to the model. Every assumption is shown.
 3. **Checks eligibility against your profile.** Age, student-only, allowed and excluded countries, prize restrictions, in-person only, solo or team. Each verdict shows the rule behind it.
 4. **Gives you the checklist.** What to submit and how it's judged, with exact quotes from the page.
-5. **Keeps a queue.** Saved hackathons sort by deadline and export to your calendar with 1-day and 2-hour reminders.
+5. **Keeps a queue.** Saved hackathons sort by deadline and export to your calendar with 1-day and 3-hour reminders.
 6. **Answers follow-ups** ("can I reuse old code?") from the page itself, with the rule quoted.
-7. **Shows its work live.** Every model call and tool call streams in with latency, tokens and cost.
+7. **Respects a site that says no.** Some sites refuse automated readers. Cutoff says so and lets you paste the page's text instead. It never goes through another site to get the page.
+8. **Shows its work live.** Every model call and tool call streams in with latency, tokens and cost.
 
 No sign-up. Open the app, press one of the sample links, and watch the agent work until the report arrives.
 
@@ -41,7 +42,8 @@ The first version of the agent is kept as `CUTOFF_STRATEGY=baseline`, and every 
 | Deadline maths | The model converts timezones | `resolve_deadline` tool, re-checked by the server |
 | Eligibility | The model decides | The model reports facts, `check_eligibility` decides |
 | Broken tool calls | End the run | Repaired, or sent back to the model as an error, also when the provider refuses them |
-| Pages it could not open | Not mentioned | Named in the report, and confidence is lowered |
+| Pages it may open | The link you gave and links found on pages it read | The same |
+| Linked pages it could not open | Not mentioned | Named in the report, and confidence is lowered |
 | Loops | 12 steps, refetches allowed | 8 steps, 3 fetches, no repeats, last step must submit |
 | Independent tools | One after another | In parallel |
 
@@ -53,7 +55,7 @@ cp .env.example .env    # add LLM_API_KEY (Groq) and SENTRY_DSN
 npm run dev             # http://localhost:3000
 ```
 
-Checks: `npm test` (26 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
+Checks: `npm test` (34 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
 
 ## Architecture
 
@@ -66,7 +68,7 @@ src/llm.js     any OpenAI-compatible model               src/tracing.js   Sentry
 bench/         baseline vs optimized benchmark           scripts/e2e.js   live end-to-end check
 ```
 
-Safety: private-network addresses are blocked with the resolved IP pinned, redirects are re-checked, pages are capped in size and time, requests are rate limited per IP, the page runs under a strict Content Security Policy, and all model output is escaped before it is shown.
+Safety: the agent can only open the link you gave and links found on pages it has read, private-network addresses are blocked with the resolved IP pinned, redirects are re-checked, pages are capped in size and time, requests are rate limited per IP, the page runs under a strict Content Security Policy, and all model output is escaped before it is shown.
 
 ## Built during the event
 

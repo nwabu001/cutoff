@@ -51,7 +51,7 @@
 
           <form id="scout-form" class="scout-form" autocomplete="off">
             <label class="sr-only" for="url">Hackathon link</label>
-            <input id="url" name="url" type="url" required placeholder="https://example.devpost.com/" inputmode="url" />
+            <input id="url" name="url" type="url" required placeholder="https://example.com/hackathon" inputmode="url" />
             <button class="btn btn-primary" id="scout-btn" type="submit">
               <span class="btn-label">Read it</span>
               <span class="spinner" aria-hidden="true"></span>
@@ -64,12 +64,24 @@
           <div class="try-line">
             <span>Try one:</span>
             <button type="button" class="chip chip-try" data-url="https://dev.to/challenges/sentry-2026-12-02">Sentry Agent Tracing on DEV</button>
-            <button type="button" class="chip chip-try" data-url="https://twilio.devpost.com/">Twilio Voice AI</button>
-            <button type="button" class="chip chip-try" data-url="https://cognizant-agenticweb.devpost.com/">Open Agentic Web</button>
+            <button type="button" class="chip chip-try" data-url="https://www.drivendata.org/competitions/314/data-to-discovery-propose/">Data to Discovery</button>
+            <button type="button" class="chip chip-try" data-url="https://www.drivendata.org/competitions/317/ai-social-science-prediction-league/">AI Prediction League</button>
           </div>
         </div>
 
-        <div id="notice" class="notice" hidden></div>
+        <div id="notice" class="notice" role="status" hidden></div>
+
+        <form id="paste-box" class="panel paste-box" hidden>
+          <h2>Paste the page instead</h2>
+          <ol>
+            <li><a id="paste-open" href="#" target="_blank" rel="noopener noreferrer">Open the page ↗</a>, select everything on it and copy.</li>
+            <li>Paste it below. Add the text of the official rules too, if they are on another page.</li>
+          </ol>
+          <label for="paste-text">Page text</label>
+          <textarea id="paste-text" rows="7" maxlength="100000" required placeholder="Paste the page text here"></textarea>
+          <p class="paste-full" id="paste-full" hidden>Only the first 100,000 characters fit. Make sure the deadline and rules are in there.</p>
+          <button class="btn btn-primary" id="paste-btn" type="submit">Read this text</button>
+        </form>
 
         <div id="workspace" class="workspace" hidden>
           <aside class="panel trace-panel" aria-live="polite">

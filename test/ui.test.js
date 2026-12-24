@@ -122,6 +122,44 @@ test('error states: bad link, private link, model failure, server down, rate lim
   }
 });
 
+test('blocked page: paste its text, get the report, ask, and reopen it from the queue', async () => {
+  const stack = await startStack();
+  const ui = await loadPage(stack.base, { queue: [] });
+  try {
+    const { $, wait, submit, w } = ui;
+    const url = `${stack.pages.base}/missing-page`;
+    $('#url').value = url;
+    submit('#scout-form');
+    await wait(() => !$('#paste-box').hidden);
+    assert.match($('#notice').textContent, /could not read this page/);
+    assert.equal($('#paste-open').href, url);
+
+    $('#paste-text').value = 'Too short';
+    submit('#paste-box');
+    await wait(() => /too short/.test($('#notice').textContent));
+    assert.equal($('#paste-box').hidden, false);
+    assert.equal($('#paste-text').value, 'Too short', 'pasted text is kept after an error');
+
+    $('#paste-text').value = 'Entries close December 27, 2026 at 11:59 PM PST. Teams of up to four members.';
+    submit('#paste-box');
+    await wait(() => !$('#report-body').hidden);
+    assert.equal($('#paste-box').hidden, true);
+    assert.match($('.warnings').textContent, /text you pasted/);
+
+    $('#save-btn').click();
+    assert.match(JSON.parse(w.localStorage.getItem('cutoff.queue'))[0].pageText, /Entries close/);
+    $('[data-open]').click();
+    $('#ask-input').value = 'Teams?';
+    submit('#ask-form');
+    await wait(() => $('.msg.assistant:not(.pending)'));
+    assert.match(stack.llm.requests.at(-1).messages.find((m) => m.role === 'tool').content, /up to four members/);
+    assert.deepEqual(ui.errors, []);
+  } finally {
+    ui.close();
+    await stack.close();
+  }
+});
+
 test('slow model: the slow note shows, and Stop ends the run cleanly', async () => {
   const stack = await startStack({ delayMs: 600 });
   const ui = await loadPage(stack.base, { slowMs: 200 });

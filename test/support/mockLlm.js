@@ -3,7 +3,7 @@
 // inject the broken tool calls that open-weight models sometimes send.
 import http from 'node:http';
 
-export function startMockLlm({ brokenArgsOnce = false, plainTextOnce = false, delayMs = 0, failStatus = 0, rejectToolCalls = 0, nullHint = false } = {}) {
+export function startMockLlm({ brokenArgsOnce = false, plainTextOnce = false, delayMs = 0, failStatus = 0, rejectToolCalls = 0, nullHint = false, fetchFirst = [], skipFetch = false, refetch = false, askUrl = '' } = {}) {
   let broken = brokenArgsOnce;
   let plain = plainTextOnce;
   let rejects = rejectToolCalls;
@@ -55,13 +55,19 @@ export function startMockLlm({ brokenArgsOnce = false, plainTextOnce = false, de
       const usedTools = messages.filter((m) => m.tool_calls).flatMap((m) => m.tool_calls.map((c) => c.function.name));
 
       if (followup) {
-        if (!toolMsgs.length && tools) return { tool_calls: [call('search_page', { url: (messages[0].content.match(/"url":"([^"]+)"/) || [])[1], query: 'team size members' })] };
+        if (!toolMsgs.length && tools) return { tool_calls: [call('search_page', { url: askUrl || (messages[0].content.match(/"url":"([^"]+)"/) || [])[1], query: 'team size members' })] };
         return { content: 'Yes. The rules say "You may enter solo or in a team of up to four."' };
       }
       if (plain) {
         plain = false;
         return { content: 'The deadline is December 27.' };
       }
+      // A model that keeps asking for the same page for as long as it is allowed to.
+      if (refetch && toolNames.includes('fetch_page')) return { tool_calls: [call('fetch_page', { url })] };
+      // A model that tries other addresses first, or answers without reading.
+      if (skipFetch && !toolMsgs.length) return { tool_calls: [call('submit_report', { name: 'Guess', deadline_text: 'December 27, 2026 at 11:59 PM PST', eligibility_facts: {}, submission_checklist: ['A guess'], confidence: 'high' })] };
+      if (toolMsgs.length < fetchFirst.length) return { tool_calls: [call('fetch_page', { url: fetchFirst[toolMsgs.length] })] };
+      if (fetchFirst.length && toolMsgs.length === fetchFirst.length) return { tool_calls: [call('fetch_page', { url })] };
       if (!usedTools.includes('fetch_page')) {
         if (broken) {
           broken = false;
@@ -94,7 +100,7 @@ export function startMockLlm({ brokenArgsOnce = false, plainTextOnce = false, de
 
     server.listen(0, '127.0.0.1', () => {
       const base = `http://127.0.0.1:${server.address().port}/v1`;
-      resolve({ base, requests, close: () => new Promise((r) => server.close(r)) });
+      resolve({ base, requests, fetchFirst, close: () => new Promise((r) => server.close(r)) });
     });
   });
 }

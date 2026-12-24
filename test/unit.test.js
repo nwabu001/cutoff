@@ -8,6 +8,8 @@ import { isPrivateAddress, validateUrl, fetchHtml } from '../src/tools/fetchPage
 import { extractPage, focusText, rankLinks } from '../src/tools/extract.js';
 import { validateReport } from '../src/report.js';
 import { searchChunks } from '../src/ask.js';
+import { allowedPages } from '../src/tools/allowedPages.js';
+import { cleanPastedText, linksInText } from '../src/tools/pastedText.js';
 import { config } from '../src/config.js';
 
 const ref = '2026-12-22T07:00:00Z';
@@ -49,6 +51,11 @@ test('eligibility verdicts', () => {
   assert.equal(checkEligibility({ min_age: 18, allowed_countries: ['worldwide'], format: 'online' }, nigeria).verdict, 'eligible');
   assert.equal(checkEligibility({ students_only: true, format: 'online' }, nigeria).verdict, 'ineligible');
   assert.equal(checkEligibility({ format: 'online', prize_excluded_countries: ['Nigeria', 'Pakistan'] }, nigeria).verdict, 'prizes_blocked');
+  const usPrizes = { format: 'online', allowed_countries: ['worldwide'], prize_allowed_countries: ['U.S.'] };
+  assert.equal(checkEligibility(usPrizes, nigeria).verdict, 'prizes_blocked');
+  assert.equal(checkEligibility(usPrizes, { ...nigeria, country: 'United States' }).verdict, 'eligible');
+  assert.equal(checkEligibility({ ...usPrizes, prize_allowed_countries: ['worldwide'] }, nigeria).verdict, 'eligible');
+  assert.equal(checkEligibility({ format: 'online', prize_allowed_countries: ['U.S.'] }, { age: 30 }).verdict, 'unclear');
   assert.equal(checkEligibility({ format: 'in_person', location: 'Toronto' }, nigeria).verdict, 'ineligible');
   assert.equal(checkEligibility({ format: 'online', excluded_countries: ['Cuba', 'Iran', 'North Korea'] }, nigeria).verdict, 'eligible');
   assert.equal(checkEligibility({ format: 'online', allowed_countries: ['US', 'Canada'] }, nigeria).verdict, 'ineligible');
@@ -110,6 +117,28 @@ test('report validation', () => {
 test('follow-up search finds passages', () => {
   const hits = searchChunks('a\nb\nTeams of up to 4 members may enter.\nc\nd', 'team members size');
   assert.ok(hits[0].includes('Teams of up to 4'));
+});
+
+test('allowed pages: the given link and what it links to, nothing else', () => {
+  const a = allowedPages('https://www.example.com/hack/');
+  assert.ok(a.has('http://example.com/hack#top'));
+  assert.equal(a.has('https://example.com/hack/rules'), false);
+  assert.equal(a.has('https://r.jina.ai/https://www.example.com/hack/'), false);
+  assert.equal(a.has('https://example.com.evil.test/hack'), false);
+  assert.equal(a.has('not a url'), false);
+  a.add(['https://example.com/hack/rules', 'not a url']);
+  assert.ok(a.has('https://example.com/hack/rules/'));
+  assert.equal(a.has('also not a url'), false);
+});
+
+test('pasted text: one huge line keeps its deadline after trimming', () => {
+  const text = cleanPastedText(`${'About our lovely sponsors and friends. '.repeat(900)}Submissions close January 25, 2027 at 5:00 PM PT. ${'More words here. '.repeat(900)}`);
+  assert.ok(text.split('\n').every((l) => l.length <= 600));
+  const focused = focusText(text, 5000);
+  assert.ok(focused.text.length <= 5000);
+  assert.match(focused.text, /Submissions close January 25, 2027/);
+  assert.equal(cleanPastedText({}), '');
+  assert.deepEqual(linksInText('See https://a.test/rules. Also (https://b.test/x)'), ['https://a.test/rules', 'https://b.test/x']);
 });
 
 test('a badly pasted Sentry DSN counts as not set', () => {

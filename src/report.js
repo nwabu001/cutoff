@@ -13,6 +13,7 @@ export const eligibilityFactsSchema = {
     allowed_countries: { type: 'array', items: { type: 'string' }, description: 'Only if the rules list who may enter. Use ["worldwide"] if open globally.' },
     excluded_countries: { type: 'array', items: { type: 'string' } },
     prize_excluded_countries: { type: 'array', items: { type: 'string' }, description: 'Countries that can take part but cannot win.' },
+    prize_allowed_countries: { type: 'array', items: { type: 'string' }, description: 'Only if prizes are limited to citizens or residents of certain countries, e.g. ["United States"], even when anyone may take part.' },
     format: { type: 'string', enum: ['online', 'in_person', 'hybrid', 'unknown'] },
     location: { type: ['string', 'null'] },
     solo_allowed: { type: ['boolean', 'null'] },

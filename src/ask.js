@@ -6,6 +6,8 @@ import { DateTime } from 'luxon';
 import { chat } from './llm.js';
 import { fetchHtml } from './tools/fetchPage.js';
 import { extractPage } from './tools/extract.js';
+import { allowedPages, NOT_LINKED } from './tools/allowedPages.js';
+import { linksInText } from './tools/pastedText.js';
 import { resolveDeadline } from './tools/deadline.js';
 import { allowNulls, dropNulls } from './report.js';
 import { agentSpan, toolSpan, setToolResult, markError, startConversation } from './tracing.js';
@@ -55,7 +57,7 @@ const TOOLS = [
 ].map((t) => ({ ...t, function: { ...t.function, parameters: allowNulls(t.function.parameters) } }));
 
 /**
- * @param {{ conversationId: string, url: string, report: object, question: string, history?: {role: string, content: string}[], profile?: object, userId?: string, signal?: AbortSignal }} opts
+ * @param {{ conversationId: string, url: string, pageText?: string, report: object, question: string, history?: {role: string, content: string}[], profile?: object, userId?: string, signal?: AbortSignal }} opts
  */
 export async function runFollowUp(opts) {
   const profile = { timezone: 'UTC', ...(opts.profile || {}) };
@@ -82,6 +84,13 @@ export async function runFollowUp(opts) {
       ];
       let tokensIn = 0;
       let tokensOut = 0;
+      const allowed = allowedPages(opts.url);
+      const readPage = async (target) => {
+        if (opts.pageText && allowed.isStart(target)) return { url: opts.url, text: opts.pageText, links: linksInText(opts.pageText), fromCache: false };
+        const page = await fetchHtml(target, { useCache: true });
+        const ex = extractPage(page.html, page.finalUrl);
+        return { url: page.finalUrl, text: ex.text, links: ex.links.map((l) => l.href), fromCache: page.fromCache };
+      };
       try {
         for (let step = 0; step < 4; step++) {
           const res = await chat({ messages, tools: step === 3 ? undefined : TOOLS, signal: opts.signal });
@@ -105,11 +114,17 @@ export async function runFollowUp(opts) {
               }
               if (name === 'search_page') {
                 try {
-                  const page = await fetchHtml(args.url || opts.url, { useCache: true });
-                  const ex = extractPage(page.html, page.finalUrl);
-                  const hits = searchChunks(ex.text, args.query);
+                  const target = args.url || opts.url;
+                  // Any other page has to be linked from the hackathon page itself.
+                  if (!allowed.has(target)) allowed.add((await readPage(opts.url)).links);
+                  if (!allowed.has(target)) {
+                    markError(tspan, 'link_not_on_page', target);
+                    return { error: 'link_not_on_page', detail: `${NOT_LINKED} The hackathon page is ${opts.url}` };
+                  }
+                  const page = await readPage(target);
+                  const hits = searchChunks(page.text, args.query);
                   setToolResult(tspan, hits, { 'cutoff.hits': hits.length, 'cutoff.from_cache': page.fromCache });
-                  return { url: page.finalUrl, passages: hits.length ? hits : ['No passage matched. The page may not say.'] };
+                  return { url: page.url, passages: hits.length ? hits : ['No passage matched. The page may not say.'] };
                 } catch (err) {
                   markError(tspan, err.code || 'fetch_failed', err.message);
                   return { error: err.code || 'fetch_failed', detail: err.message };

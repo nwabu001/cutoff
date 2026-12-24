@@ -4,11 +4,26 @@ import { startMockLlm } from './support/mockLlm.js';
 import { startFixtureServer } from '../bench/fixtureServer.js';
 import { config } from '../src/config.js';
 import { resetClient } from '../src/llm.js';
+import http from 'node:http';
 import { runScout } from '../src/agent.js';
+import { runFollowUp } from '../src/ask.js';
+import { cleanPastedText } from '../src/tools/pastedText.js';
 import { clearFetchCache } from '../src/tools/fetchPage.js';
 
 const profile = { country: 'Nigeria', age: 30, is_student: false, online_only: true, team_mode: 'solo', timezone: 'Africa/Lagos' };
 const now = '2026-12-22T07:00:00Z';
+
+/** A second site: a page that links to refused rules, and a "proxy" nothing links to. */
+async function linkedPages() {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url);
+    res.writeHead(req.url === '/rules' ? 403 : 200, { 'Content-Type': 'text/html' });
+    res.end('<title>Hack</title><p>Entries close December 27, 2026 at 11:59 PM PST.</p><a href="/rules">Official rules</a>');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { base: `http://127.0.0.1:${server.address().port}`, hits, close: () => new Promise((r) => server.close(r)) };
+}
 
 async function withMocks(opts, fn) {
   const llm = await startMockLlm(opts);
@@ -97,12 +112,87 @@ test('baseline agent: raw HTML in, model-made deadline out, and it breaks on bad
     }),
   ));
 
-test('fetch errors become tool results, not crashes', () =>
-  withMocks({}, async ({ pages }) => {
-    const out = await runScout({ url: `${pages.base}/missing-page`, profile, strategy: 'optimized', now });
-    // The mock still submits a report; the fetch error is recorded.
-    assert.equal(out.stats.errors[0].code, 'http_404');
-    // The user is told, and the report no longer claims high confidence.
-    assert.match(out.report.warnings[0], /could not open .*missing-page/);
-    assert.equal(out.report.confidence, 'medium');
+test('main page unreadable: the run stops, says why, and offers pasting', async () => {
+  for (const strategy of ['optimized', 'baseline'])
+    await withMocks({}, async ({ pages, llm }) => {
+      const out = await runScout({ url: `${pages.base}/missing-page`, profile, strategy, now });
+      assert.equal(out.ok, false);
+      assert.equal(out.error.code, 'page_unreadable');
+      assert.equal(out.error.can_paste, true);
+      assert.match(out.error.message, /could not read this page.*404/);
+      assert.equal(out.stats.errors[0].code, 'http_404');
+      assert.equal(llm.requests.length, 1, 'no more model calls once the page is refused');
+    });
+});
+
+test('a linked page that fails is named in the report, and confidence drops', async () => {
+  const { base, close } = await linkedPages();
+  try {
+    await withMocks({ fetchFirst: [`${base}/`] }, async ({ llm }) => {
+      // First the main page, then its rules link, which is refused.
+      llm.fetchFirst.push(`${base}/rules`);
+      const out = await runScout({ url: `${base}/`, profile, strategy: 'optimized', now });
+      assert.equal(out.ok, true, JSON.stringify(out.error));
+      assert.equal(out.stats.errors[0].code, 'http_403');
+      assert.match(out.report.warnings[0], /could not open .*\/rules/);
+      assert.equal(out.report.confidence, 'medium');
+    });
+  } finally {
+    await close();
+  }
+});
+
+test('the agent cannot leave the pages it was given, in a read or a follow-up', async () => {
+  const proxy = await linkedPages();
+  try {
+    for (const strategy of ['optimized', 'baseline'])
+      await withMocks({ fetchFirst: [`${proxy.base}/proxy`] }, async ({ pages, llm }) => {
+        const out = await runScout({ url: `${pages.base}/lighthouse`, profile, strategy, now });
+        assert.equal(out.ok, true, JSON.stringify(out.error));
+        assert.equal(out.stats.blocked_fetches, 1);
+        const refused = llm.requests[1].messages.find((m) => m.role === 'tool');
+        assert.match(refused.content, /link_not_on_page/);
+        assert.doesNotMatch(JSON.stringify(out.report.warnings || []), /could not open/);
+      });
+    await withMocks({ askUrl: `${proxy.base}/proxy` }, async ({ pages, llm }) => {
+      const out = await runFollowUp({ conversationId: 'cut_test_1', url: `${pages.base}/lighthouse`, report: { name: 'x', url: `${pages.base}/lighthouse` }, question: 'Teams?', profile });
+      assert.equal(out.ok, true);
+      assert.match(llm.requests[1].messages.find((m) => m.role === 'tool').content, /link_not_on_page/);
+    });
+    assert.deepEqual(proxy.hits, [], 'the other site is never contacted');
+  } finally {
+    await proxy.close();
+  }
+});
+
+test('a model that keeps refetching one page loses the tool and still reports', () =>
+  withMocks({ refetch: true }, async ({ pages, llm }) => {
+    const out = await runScout({ url: `${pages.base}/lighthouse`, profile, strategy: 'optimized', now });
+    assert.equal(out.ok, true, JSON.stringify(out.error));
+    assert.equal(out.stats.duplicate_fetches, 2);
+    assert.equal(out.stats.fetches, 1);
+    assert.equal(llm.requests.at(-1).tools.some((t) => t.function.name === 'fetch_page'), false);
+  }));
+
+test('a report sent before any page was read is refused', () =>
+  withMocks({ skipFetch: true }, async ({ pages, llm }) => {
+    const out = await runScout({ url: `${pages.base}/lighthouse`, profile, strategy: 'optimized', now });
+    assert.equal(out.ok, true, JSON.stringify(out.error));
+    assert.match(llm.requests[1].messages.find((m) => m.role === 'tool').content, /page_not_read/);
+    assert.equal(out.report.name, 'Lighthouse Agents Challenge');
+  }));
+
+test('pasted text replaces the blocked page, in a read and a follow-up', () =>
+  withMocks({}, async ({ pages, llm }) => {
+    const url = `${pages.base}/missing-page`;
+    const pageText = cleanPastedText('Lighthouse Agents Challenge\nEntries close December 27, 2026 at 11:59 PM PST.\nTeam size: up to four members.');
+    const out = await runScout({ url, pageText, profile, strategy: 'optimized', now });
+    assert.equal(out.ok, true, JSON.stringify(out.error));
+    assert.equal(out.report.deadline.deadline_utc, '2026-12-28T07:59:00Z');
+    assert.match(out.report.warnings[0], /text you pasted/);
+    assert.match(llm.requests[1].messages.find((m) => m.role === 'tool').content, /Entries close December 27/);
+    const before = llm.requests.length;
+    const ask = await runFollowUp({ conversationId: 'cut_test_2', url, pageText, report: { name: 'x', url }, question: 'Teams?', profile });
+    assert.equal(ask.ok, true);
+    assert.match(llm.requests[before + 1].messages.find((m) => m.role === 'tool').content, /up to four members/);
   }));
