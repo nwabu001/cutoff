@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cutoff · the real deadline, in your timezone</title>
+    <meta name="description" content="Paste any hackathon link. Cutoff reads the page and its rules, then tells you the real deadline in your timezone, whether you can enter, and exactly what to submit." />
+    <meta name="theme-color" content="#0E1424" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Cutoff" />
+    <meta property="og:title" content="Cutoff · the real hackathon deadline, in your timezone" />
+    <meta property="og:description" content="Paste a hackathon link. Cutoff reads the page and its rules, then gives you the deadline in your time, whether you can enter, and what to submit." />
+    <meta property="og:url" content="{{ORIGIN}}/" />
+    <meta property="og:image" content="{{ORIGIN}}/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Cutoff · the real hackathon deadline, in your timezone" />
+    <meta name="twitter:description" content="An AI agent that reads hackathon rules so you don't miss the real deadline. Traced end to end with Sentry." />
+    <meta name="twitter:image" content="{{ORIGIN}}/og.png" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#url">Skip to the link box</a>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Cutoff home">
+        <img src="/logo-mark.svg" alt="" width="32" height="32" />
+        <span>cutoff</span>
+      </a>
+      <nav class="tabs" aria-label="Main">
+        <button class="tab is-active" data-view="scout" type="button">Read a hackathon</button>
+        <button class="tab" data-view="queue" type="button">My queue <span class="count" id="queue-count">0</span></button>
+      </nav>
+      <div class="topbar-right">
+        <span class="badge" id="model-badge" title="Model in use">model</span>
+        <span class="badge badge-trace" id="sentry-badge" title="Agent traces go to Sentry">traced</span>
+        <button class="icon-btn" id="profile-btn" type="button" aria-label="Edit your profile" title="Your profile">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.2-8 5v1.5h16V19c0-2.8-3.6-5-8-5Z" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <!-- SCOUT VIEW -->
+      <section id="view-scout" class="view">
+        <div class="hero">
+          <p class="eyebrow">For builders who enter a lot of hackathons</p>
+          <h1>Know the real deadline<br /><span class="accent">before it bites.</span></h1>
+          <p class="lede">Paste a hackathon or challenge link. Cutoff reads the page and its official rules, then gives you the deadline in your own timezone, whether you can actually enter, and the exact list of things to hand in.</p>
+
+          <form id="scout-form" class="scout-form" autocomplete="off">
+            <label class="sr-only" for="url">Hackathon link</label>
+            <input id="url" name="url" type="url" required placeholder="https://example.devpost.com/" inputmode="url" />
+            <button class="btn btn-primary" id="scout-btn" type="submit">
+              <span class="btn-label">Read it</span>
+              <span class="spinner" aria-hidden="true"></span>
+            </button>
+          </form>
+          <div class="profile-line">
+            <span>Checking for</span>
+            <button type="button" class="chip" id="profile-chip">Set your profile</button>
+          </div>
+          <div class="try-line">
+            <span>Try one:</span>
+            <button type="button" class="chip chip-try" data-url="https://dev.to/challenges/sentry-2026-12-02">Sentry Agent Tracing on DEV</button>
+            <button type="button" class="chip chip-try" data-url="https://twilio.devpost.com/">Twilio Voice AI</button>
+            <button type="button" class="chip chip-try" data-url="https://cognizant-agenticweb.devpost.com/">Open Agentic Web</button>
+          </div>
+        </div>
+
+        <div id="notice" class="notice" hidden></div>
+
+        <div id="workspace" class="workspace" hidden>
+          <aside class="panel trace-panel" aria-live="polite">
+            <div class="panel-head">
+              <h2>Agent run</h2>
+              <span class="pill" id="run-state">idle</span>
+            </div>
+            <p class="slow-note" id="slow-note" hidden>This page is taking longer than usual. Big pages and busy models can take up to a minute.</p>
+            <ol id="timeline" class="timeline"></ol>
+            <dl id="run-stats" class="run-stats" hidden></dl>
+            <button class="btn btn-ghost btn-sm cancel-btn" id="cancel-btn" type="button" hidden>Stop</button>
+            <p class="trace-foot" id="trace-foot"></p>
+          </aside>
+
+          <article class="panel report" id="report" aria-live="polite">
+            <div class="skeleton" id="skeleton">
+              <div class="sk sk-title"></div>
+              <div class="sk sk-line"></div>
+              <div class="sk sk-block"></div>
+              <div class="sk sk-line"></div>
+              <div class="sk sk-line short"></div>
+            </div>
+            <div id="report-body" hidden></div>
+          </article>
+        </div>
+
+        <section class="how" id="how">
+          <div class="how-item">
+            <span class="how-num">1</span>
+            <h3>Reads like you would</h3>
+            <p>It opens the page, follows the official rules link when the facts are not on the main page, and ignores the menus, banners and app code in between.</p>
+          </div>
+          <div class="how-item">
+            <span class="how-num">2</span>
+            <h3>Never guesses a timezone</h3>
+            <p>"11:59 PM PST", "AoE", "UTC+8", a date range: the exact phrase goes through a date engine, not a language model, and any assumption is written down.</p>
+          </div>
+          <div class="how-item">
+            <span class="how-num">3</span>
+            <h3>Checks the small print for you</h3>
+            <p>Age, student-only, country lists, prize restrictions, in-person only. Every verdict comes with the rule it is based on.</p>
+          </div>
+        </section>
+      </section>
+
+      <!-- QUEUE VIEW -->
+      <section id="view-queue" class="view" hidden>
+        <div class="queue-head">
+          <div>
+            <h1 class="h1-sm">My queue</h1>
+            <p class="muted">Saved hackathons, earliest deadline first.</p>
+          </div>
+          <div class="queue-actions">
+            <label class="switch"><input type="checkbox" id="hide-closed" checked /><span>Hide closed</span></label>
+            <label class="switch"><input type="checkbox" id="hide-ineligible" /><span>Hide ones I can't enter</span></label>
+            <button class="btn btn-ghost" id="export-all" type="button">Add all to calendar</button>
+            <button class="btn btn-ghost" id="export-md" type="button">Copy as list</button>
+          </div>
+        </div>
+        <ul id="queue" class="queue"></ul>
+        <div id="queue-empty" class="empty">
+          <img src="/logo-mark.svg" alt="" width="48" height="48" />
+          <p>Nothing saved yet. Read a hackathon and press <strong>Save to queue</strong>.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-foot">
+      <span>Cutoff reads public pages and can be wrong. Always confirm on the official rules page before you plan around a date.</span>
+      {{REPO_LINK}}
+    </footer>
+
+    <!-- PROFILE DIALOG -->
+    <dialog id="profile-dialog" class="dialog">
+      <form method="dialog" id="profile-form">
+        <h2>Your profile</h2>
+        <p class="muted">Used to check eligibility and to show deadlines in your time. Stored only in this browser.</p>
+        <div class="grid2">
+          <label>Country you live in
+            <input name="country" list="countries" placeholder="e.g. Nigeria" />
+          </label>
+          <label>Age
+            <input name="age" type="number" min="10" max="120" placeholder="e.g. 29" />
+          </label>
+          <label>Your timezone
+            <select name="timezone" id="tz-select"></select>
+          </label>
+          <label>Team
+            <select name="team_mode">
+              <option value="solo">I build solo</option>
+              <option value="team">I have a team</option>
+            </select>
+          </label>
+        </div>
+        <div class="toggles">
+          <label class="switch"><input type="checkbox" name="is_student" /><span>I am a student</span></label>
+          <label class="switch"><input type="checkbox" name="online_only" checked /><span>Online events only</span></label>
+        </div>
+        <details class="advanced">
+          <summary>Agent version (for comparing traces)</summary>
+          <label class="radio"><input type="radio" name="strategy" value="optimized" checked /> Current agent</label>
+          <label class="radio"><input type="radio" name="strategy" value="baseline" /> First version (raw HTML, model does the date maths)</label>
+        </details>
+        <div class="dialog-actions">
+          <button class="btn btn-ghost" value="cancel" type="submit">Cancel</button>
+          <button class="btn btn-primary" value="save" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
+    <datalist id="countries"></datalist>
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
