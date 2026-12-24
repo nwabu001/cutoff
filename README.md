@@ -53,7 +53,7 @@ cp .env.example .env    # add LLM_API_KEY (Groq) and SENTRY_DSN
 npm run dev             # http://localhost:3000
 ```
 
-Checks: `npm test` (24 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
+Checks: `npm test` (25 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
 
 ## Architecture
 

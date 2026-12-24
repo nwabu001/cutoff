@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cleanDsn } from '../src/config.js';
 import { resolveDeadline, parseZone } from '../src/tools/deadline.js';
 import { checkEligibility } from '../src/tools/eligibility.js';
 import { isPrivateAddress, validateUrl, fetchHtml } from '../src/tools/fetchPage.js';
@@ -108,4 +109,10 @@ test('report validation', () => {
 test('follow-up search finds passages', () => {
   const hits = searchChunks('a\nb\nTeams of up to 4 members may enter.\nc\nd', 'team members size');
   assert.ok(hits[0].includes('Teams of up to 4'));
+});
+
+test('a badly pasted Sentry DSN counts as not set', () => {
+  assert.equal(cleanDsn(' https://abc@o1.ingest.sentry.io/2 '), 'https://abc@o1.ingest.sentry.io/2');
+  assert.equal(cleanDsn('//abc@o1.ingest.sentry.io/2'), '');
+  assert.equal(cleanDsn(''), '');
 });

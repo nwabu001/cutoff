@@ -4,6 +4,15 @@
 const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
 
+// A DSN with a bad paste (say, a missing "https:") is ignored by Sentry without an
+// error, so treat it as not set: the app must not claim to be traced when it isn't.
+export function cleanDsn(raw) {
+  const dsn = String(raw || '').trim();
+  if (!dsn || /^https?:\/\/[^@\s/]+@[^/\s]+\/\S+$/.test(dsn)) return dsn;
+  console.warn('[cutoff] SENTRY_DSN is not a valid DSN (it should look like https://key@host/project), so tracing is OFF.');
+  return '';
+}
+
 export const config = {
   port: num(process.env.PORT, 3000),
   env: process.env.NODE_ENV || 'development',
@@ -44,7 +53,7 @@ export const config = {
   },
 
   sentry: {
-    dsn: process.env.SENTRY_DSN || '',
+    dsn: cleanDsn(process.env.SENTRY_DSN),
     environment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'development',
     tracesSampleRate: num(process.env.SENTRY_TRACES_SAMPLE_RATE, 1.0),
     recordInputs: bool(process.env.SENTRY_RECORD_INPUTS, true),
