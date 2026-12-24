@@ -2,7 +2,7 @@
 // needed) and returns a checked report. Two strategies share this loop:
 //   baseline  - the first version: raw HTML to the model, the model does the
 //               date maths and the eligibility call itself, no guard rails.
-//   optimized - the version built after reading the baseline's traces.
+//   optimized - cleans the page first, and leaves dates and eligibility to code.
 import crypto from 'node:crypto';
 import * as Sentry from '@sentry/node';
 import { DateTime } from 'luxon';
