@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF7A45"/><stop offset="1" stop-color="#F0442C"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.38" r="0.55"><stop offset="0" stop-color="#FF7A45" stop-opacity="0.22"/><stop offset="1" stop-color="#FF7A45" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="#0E1424"/>
+  <rect width="1920" height="1080" fill="url(#glow)"/>
+  <g transform="translate(864 250) scale(3)">
+    <rect width="64" height="64" rx="16" fill="#1B2440"/>
+    <circle cx="32" cy="32" r="19" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-dasharray="99 20.4" stroke-dashoffset="-25" stroke-linecap="round" transform="rotate(-90 32 32)"/>
+    <path d="M32 32 L32 19" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+    <path d="M32 32 L41.5 38" stroke="url(#a)" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="32" cy="32" r="3.6" fill="url(#a)"/>
+    <path d="M44 20 L52.5 11.5" stroke="url(#a)" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <text x="960" y="600" text-anchor="middle" font-family="Inter" font-size="120" font-weight="800" letter-spacing="-4" fill="#FFFFFF">cutoff</text>
+  <text x="960" y="700" text-anchor="middle" font-family="Inter" font-size="48" font-weight="700" letter-spacing="-1" fill="url(#a)">The real hackathon deadline, in your timezone.</text>
+  <text x="960" y="900" text-anchor="middle" font-family="Inter" font-size="30" font-weight="500" fill="#97A0B8">Sentry Agent Tracing Challenge · DEV · 2026</text>
+</svg>
