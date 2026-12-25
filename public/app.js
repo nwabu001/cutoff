@@ -323,6 +323,8 @@ function renderReport(cur) {
   const vTitle = v.summary || { eligible: 'You can enter.', ineligible: 'You cannot enter.', prizes_blocked: 'You can enter but cannot win prizes.', unclear: 'Check the points below.' }[v.verdict];
   const ticks = store.get(`ticks:${cur.url}`, {});
   const reg = r.registration_deadline;
+  const warnings = [...(r.warnings || [])];
+  const notFound = 'Not found before Cutoff stopped. Check the page.';
 
   el.innerHTML = `
     <div class="r-head">
@@ -335,8 +337,9 @@ function renderReport(cur) {
           <a href="${esc(safeHref(cur.url))}" target="_blank" rel="noopener noreferrer">Open page ↗</a>
         </div>
       </div>
-      <span class="confidence ${conf}">${esc(conf)} confidence</span>
+      <span class="confidence ${conf}">${r.partial ? 'Incomplete report' : `${esc(conf)} confidence`}</span>
     </div>
+    ${r.partial ? `<div class="notes" role="status"><div class="note model">${esc(warnings.shift())}</div></div>` : ''}
 
     ${
       d.ok
@@ -349,7 +352,9 @@ function renderReport(cur) {
         </div>
         <div class="countdown" id="countdown" data-utc="${esc(d.deadline_utc)}"></div>
       </div>`
-        : `<div class="note model">Cutoff could not pin down a deadline from "${esc(r.deadline_text || 'nothing')}". Check the page.</div>`
+        : r.partial && !r.deadline_text
+          ? '<div class="note model">Deadline not found. Check the page.</div>'
+          : `<div class="note model">Cutoff could not pin down a deadline from "${esc(r.deadline_text || 'nothing')}". Check the page.</div>`
     }
     ${notes.length ? `<div class="notes">${notes.map((n) => `<div class="note ${d.computed_by === 'model' ? 'model' : ''}">${esc(n)}</div>`).join('')}</div>` : ''}
 
@@ -369,11 +374,11 @@ function renderReport(cur) {
         <h4>What to submit</h4>
         <ul class="checklist">${(r.submission_checklist || [])
           .map((c, i) => `<li><label><input type="checkbox" data-i="${i}" ${ticks[i] ? 'checked' : ''}/><span>${esc(c)}</span></label></li>`)
-          .join('') || '<li class="muted">The page does not list requirements.</li>'}</ul>
+          .join('') || `<li class="muted">${r.partial ? notFound : 'The page does not list requirements.'}</li>`}</ul>
       </section>
       <section class="r-section">
         <h4>How it is judged</h4>
-        ${(r.judging_criteria || []).length ? `<ul class="plain">${r.judging_criteria.map((j) => `<li>${esc(j)}</li>`).join('')}</ul>` : '<p class="muted">Not stated on the page.</p>'}
+        ${(r.judging_criteria || []).length ? `<ul class="plain">${r.judging_criteria.map((j) => `<li>${esc(j)}</li>`).join('')}</ul>` : `<p class="muted">${r.partial ? notFound : 'Not stated on the page.'}</p>`}
         ${facts.max_team_size ? `<h4 style="margin-top:16px">Team size</h4><p>Up to ${esc(facts.max_team_size)}${facts.solo_allowed ? ', solo allowed' : ''}</p>` : ''}
       </section>
     </div>
@@ -386,7 +391,7 @@ function renderReport(cur) {
             .join('')}</section>`
         : ''
     }
-    ${(r.warnings || []).length ? `<div class="notes warnings">${r.warnings.map((w) => `<div class="note">${esc(w)}</div>`).join('')}</div>` : ''}
+    ${warnings.length ? `<div class="notes warnings">${warnings.map((w) => `<div class="note">${esc(w)}</div>`).join('')}</div>` : ''}
 
     <div class="actions">
       <button class="btn btn-accent" id="save-btn" type="button">${queue.some((q) => q.url === cur.url) ? 'Saved ✓' : 'Save to queue'}</button>
@@ -631,11 +636,12 @@ function summaryText(r, url) {
   const v = r.eligibility?.summary || r.eligibility?.verdict || '';
   return [
     `${r.name}${r.prize_summary ? ` (${r.prize_summary})` : ''}`,
-    `Deadline: ${r.deadline?.in_user_zone || r.deadline_text}`,
-    `Page says: ${r.deadline_text}`,
+    ...(r.partial ? [r.warnings[0]] : []),
+    `Deadline: ${r.deadline?.in_user_zone || r.deadline_text || 'not found'}`,
+    ...(r.deadline_text ? [`Page says: ${r.deadline_text}`] : []),
     `Eligibility: ${v}`,
     'To submit:',
-    ...(r.submission_checklist || []).map((c) => `- ${c}`),
+    ...(r.submission_checklist?.length ? r.submission_checklist.map((c) => `- ${c}`) : ['- not found']),
     url,
   ].join('\n');
 }

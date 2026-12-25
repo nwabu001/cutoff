@@ -14,6 +14,7 @@ import { resolveDeadline, formatLocal } from './tools/deadline.js';
 import { checkEligibility } from './tools/eligibility.js';
 import { allowedPages, NOT_LINKED } from './tools/allowedPages.js';
 import { linksInText } from './tools/pastedText.js';
+import { buildPartialReport } from './partialReport.js';
 import { submitReportTool, validateReport, eligibilityFactsSchema, allowNulls, dropNulls } from './report.js';
 import { agentSpan, toolSpan, setToolResult, markError, startConversation, clip } from './tracing.js';
 
@@ -204,6 +205,11 @@ export async function runScout(opts) {
       let resolved = null;
       let eligibility = null;
       let report = null;
+      // Kept in case the run ends without a finished report.
+      let draft = null;
+      let factsFound = null;
+      let deadlineText = '';
+      let stopped = 'max_steps';
       const maxSteps = strategy === 'baseline' ? 12 : config.agent.maxSteps;
 
       try {
@@ -230,11 +236,15 @@ export async function runScout(opts) {
           } catch (err) {
             // The provider checked the model's tool call against the schema and refused it.
             // Tell the model what was wrong and let it try again, instead of failing the run.
-            if (strategy !== 'optimized' || !isRejectedToolCall(err) || stats.rejected_tool_calls >= 2) throw err;
+            if (strategy !== 'optimized' || !isRejectedToolCall(err) || (stats.rejected_tool_calls >= 2 && !pages.length)) throw err;
             stats.model_calls++;
             stats.broken_tool_calls++;
             stats.rejected_tool_calls++;
             emit({ type: 'step', kind: 'model', step, status: 'done', name: config.llm.model, finish_reason: 'rejected_tool_call', tool_calls: [] });
+            if (stats.rejected_tool_calls > 2) {
+              stopped = 'rejected_tool_calls';
+              break;
+            }
             messages.push({ role: 'user', content: `Your last tool call was refused: ${clip(err.message, 500)} Send it again with arguments that match the schema.` });
             continue;
           }
@@ -265,6 +275,10 @@ export async function runScout(opts) {
                 }
               }
               throw Object.assign(new Error('The model answered in plain text instead of calling submit_report.'), { code: 'no_report' });
+            }
+            if (stats.nudges >= 2 && pages.length) {
+              stopped = 'no_report';
+              break;
             }
             if (stats.nudges >= 2) throw Object.assign(new Error('The model kept answering in plain text.'), { code: 'no_report' });
             stats.nudges++;
@@ -364,6 +378,7 @@ export async function runScout(opts) {
                 const out = resolveDeadline({ deadline_text: args.deadline_text, timezone_hint: args.timezone_hint, user_timezone: profile.timezone, reference_iso: now.toISO() });
                 if (out.ok) {
                   resolved = out;
+                  deadlineText = args.deadline_text;
                   toolTimezoneHint = args.timezone_hint || '';
                   tspan?.setAttribute('cutoff.deadline_utc', out.deadline_utc);
                   tspan?.setAttribute('cutoff.zone_source', out.zone_source);
@@ -374,6 +389,7 @@ export async function runScout(opts) {
               if (name === 'check_eligibility' && strategy === 'optimized') {
                 const out = checkEligibility(args.facts || args, profile);
                 eligibility = out;
+                factsFound = args.facts || args;
                 tspan?.setAttribute('cutoff.verdict', out.verdict);
                 return out;
               }
@@ -385,6 +401,7 @@ export async function runScout(opts) {
                 }
                 const errors = validateReport(args, { baseline: strategy === 'baseline' });
                 if (errors.length && strategy === 'optimized') {
+                  draft = args;
                   stats.broken_tool_calls++;
                   markError(tspan, 'invalid_report', errors.join(' '));
                   return { error: 'invalid_report', problems: errors, detail: 'Fix these problems and call submit_report again.' };
@@ -416,7 +433,14 @@ export async function runScout(opts) {
           if (startError && !pages.length) throw pageUnreadable(opts.url, startError);
         }
 
-        if (!report) throw Object.assign(new Error(`No report after ${maxSteps} steps.`), { code: 'max_steps' });
+        if (!report) {
+          const err = Object.assign(new Error(stopped === 'max_steps' ? `No report after ${maxSteps} steps.` : `No finished report: ${stopped}.`), { code: stopped });
+          if (strategy !== 'optimized' || !pages.length) throw err;
+          // The user still gets what was found, with the gaps named. Sentry still gets the failure.
+          report = buildPartialReport({ reason: stopped, draft, facts: factsFound, deadlineText, timezoneHint: toolTimezoneHint, pages });
+          span?.setAttributes({ 'cutoff.partial_report': true, 'cutoff.partial_reason': stopped, 'cutoff.partial_missing': report.missing.join(', ') });
+          Sentry.captureException(err, { level: 'warning', tags: { 'cutoff.strategy': strategy, 'cutoff.error_code': stopped, 'cutoff.partial_report': 'true' } });
+        }
 
         const final = finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, url: opts.url, unread: stats.errors.filter((e) => e.tool === 'fetch_page'), pasted: Boolean(pageText) });
         const summary = summarize(stats, started);
@@ -475,14 +499,19 @@ function finalizeReport({ report, strategy, profile, now, resolved, eligibility,
     }
     // The deadline shown to the user always comes from the resolver, never the model.
     const fresh =
-      resolveDeadline({ deadline_text: r.deadline_text, timezone_hint: r.deadline_timezone_hint || toolTimezoneHint, user_timezone: profile.timezone, reference_iso: now.toISO() });
-    const d = fresh.ok ? fresh : resolved;
-    r.deadline = d && d.ok ? { ...d, computed_by: 'resolver' } : { ok: false, computed_by: 'none', notes: [fresh.error] };
+      resolveDeadline({ deadline_text: r.deadline_text, timezone_hint: r.deadline_timezone_hint || (r.partial ? '' : toolTimezoneHint), user_timezone: profile.timezone, reference_iso: now.toISO() });
+    // A partial report has already dropped any phrase that is not on the page, so it gets no fallback.
+    const d = fresh.ok ? fresh : r.partial ? null : resolved;
+    r.deadline = d && d.ok ? { ...d, computed_by: 'resolver' } : { ok: false, computed_by: 'none', notes: r.partial && !r.deadline_text ? [] : [fresh.error] };
     if (r.registration_deadline_text) {
       const reg = resolveDeadline({ deadline_text: r.registration_deadline_text, timezone_hint: r.deadline_timezone_hint, user_timezone: profile.timezone, reference_iso: now.toISO() });
       if (reg.ok) r.registration_deadline = reg;
     }
     r.eligibility = checkEligibility(r.eligibility_facts || {}, profile) || eligibility;
+    // An unfinished read cannot promise that you can enter: a rule it never reached may say otherwise.
+    if (r.partial && ['eligible', 'unclear'].includes(r.eligibility.verdict)) {
+      r.eligibility = { ...r.eligibility, verdict: 'unclear', summary: r.eligibility.reasons.length ? 'Not fully checked. Read the rules before you enter.' : 'Cutoff did not get to check if you can enter.' };
+    }
   } else {
     const dt = DateTime.fromISO(String(r.deadline_utc || ''), { zone: 'utc' });
     r.deadline = dt.isValid

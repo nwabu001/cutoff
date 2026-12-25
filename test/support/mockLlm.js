@@ -3,9 +3,12 @@
 // inject the broken tool calls that open-weight models sometimes send.
 import http from 'node:http';
 
-export function startMockLlm({ brokenArgsOnce = false, plainTextOnce = false, delayMs = 0, failStatus = 0, rejectToolCalls = 0, nullHint = false, fetchFirst = [], skipFetch = false, refetch = false, askUrl = '' } = {}) {
+export function startMockLlm({ brokenArgsOnce = false, plainTextOnce = false, delayMs = 0, failStatus = 0, rejectToolCalls = 0, nullHint = false, fetchFirst = [], skipFetch = false, refetch = false, script = null, askUrl = '' } = {}) {
   let broken = brokenArgsOnce;
   let plain = plainTextOnce;
+  // Exact replies to give, in order; the last one repeats. Used to replay a real trace.
+  const lines = script ? [...script] : null;
+  const scriptReports = script?.some((l) => l[0] === 'submit_report');
   let rejects = rejectToolCalls;
   const requests = [];
   return new Promise((resolve) => {
@@ -78,6 +81,10 @@ export function startMockLlm({ brokenArgsOnce = false, plainTextOnce = false, de
         confidence: 'high',
       };
 
+      if (lines && !(reporting && !scriptReports)) {
+        const line = lines.length > 1 ? lines.shift() : lines[0];
+        return typeof line === 'string' ? { content: line } : { tool_calls: [call(line[0], line[1])] };
+      }
       if (followup) {
         if (!toolMsgs.length && tools) return { tool_calls: [call('search_page', { url: askUrl || (messages[0].content.match(/"url":"([^"]+)"/) || [])[1], query: 'team size members' })] };
         return { content: 'Yes. The rules say "You may enter solo or in a team of up to four."' };

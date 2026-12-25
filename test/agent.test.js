@@ -180,6 +180,78 @@ test('a model that keeps refetching one page is moved to a clean report stage', 
     assert.equal(out.report.deadline.deadline_utc, '2026-12-28T07:59:00Z');
   }));
 
+/** A rules page and an FAQ page, like the ones behind Sentry issue CUTOFF-4. */
+async function rulesSite() {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(req.url === '/faqs' ? '<title>FAQ</title><p>Teams may have up to four people.</p>' : '<title>Harbour Hack rules</title><p>Submissions are due Jan 25, 2027 @ 5:00pm PST.</p><p>$5,000 in prizes.</p><a href="/faqs">FAQ</a>');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { rules: `${base}/rules`, faqs: `${base}/faqs`, close: () => new Promise((r) => server.close(r)) };
+}
+
+test('CUTOFF-4 replay: the same calls now end in a full report, not "No report after 8 steps"', async () => {
+  const site = await rulesSite();
+  const fetch = (url) => ['fetch_page', { url }];
+  try {
+    const script = [fetch(site.rules), fetch(site.faqs), fetch(site.rules), ['resolve_deadline', { deadline_text: 'Jan 25, 2027 @ 5:00pm PST' }], fetch(site.rules)];
+    await withMocks({ script }, async ({ llm }) => {
+      const out = await runScout({ url: site.rules, profile, strategy: 'optimized', now });
+      assert.equal(out.ok, true, JSON.stringify(out.error));
+      assert.equal(out.report.partial, undefined);
+      assert.equal(out.stats.rejected_tool_calls, 0);
+      assert.equal(llm.requests.length, 4, 'one repeat is enough to move to the report');
+    });
+  } finally {
+    await site.close();
+  }
+});
+
+test('a run that never gets a valid report returns a partial one: found facts kept, gaps named, nothing invented', async () => {
+  const site = await rulesSite();
+  const start = [['fetch_page', { url: site.rules }], ['resolve_deadline', { deadline_text: 'Jan 25, 2027 @ 5:00pm PST' }]];
+  // Never valid: required fields are missing. It also claims things no page says.
+  const badReport = ['submit_report', { name: 'Harbour Hack', organizer: 'Made Up Corp', prize_summary: '$90,000', deadline_text: 'March 3, 2027 at 9:00 AM UTC', eligibility_facts: { format: 'unknown', allowed_countries: [] }, submission_checklist: ['Submit a demo'], sources: [{ claim: 'prize', quote: 'Ninety thousand dollars' }, { claim: 'prize', quote: '$5,000 in prizes.' }] }];
+  try {
+    await withMocks({ script: [...start, badReport] }, async () => {
+      const { ok, report: r, stats } = await runScout({ url: site.rules, profile, strategy: 'optimized', now });
+      assert.equal(ok, true);
+      assert.equal(stats.model_calls, config.agent.maxSteps, 'it used every step');
+      assert.equal(r.partial, true);
+      assert.equal(r.confidence, 'low');
+      assert.equal(r.deadline_text, 'Jan 25, 2027 @ 5:00pm PST', 'the date on the page wins over the invented one');
+      assert.equal(r.deadline.deadline_utc, '2027-01-26T01:00:00Z');
+      assert.equal(r.organizer, '');
+      assert.equal(r.prize_summary, '');
+      assert.deepEqual(r.sources.map((s) => s.quote), ['Jan 25, 2027 @ 5:00pm PST', '$5,000 in prizes.']);
+      assert.deepEqual(r.missing, ['who can enter', 'the prizes', 'how it is judged']);
+      assert.match(r.warnings[0], /ran out of steps.*Not found: who can enter, the prizes, how it is judged/);
+      assert.equal(r.eligibility.verdict, 'unclear');
+      assert.doesNotMatch(JSON.stringify(r), /Made Up|90,000|March 3|Ninety/);
+    });
+    // Nothing but the page was read, and the only date offered is not on it.
+    await withMocks({ script: [start[0], ['resolve_deadline', { deadline_text: 'March 3, 2027 at 9:00 AM UTC' }], 'I am done.'] }, async () => {
+      const { ok, report: r } = await runScout({ url: site.rules, profile, strategy: 'optimized', now });
+      assert.equal(ok, true);
+      assert.equal(r.deadline.ok, false);
+      assert.equal(r.deadline_text, '');
+      assert.equal(r.name, 'Harbour Hack rules');
+      assert.deepEqual(r.missing, ['the deadline', 'who can enter', 'the prizes', 'what to submit', 'how it is judged']);
+      assert.doesNotMatch(JSON.stringify(r), /March|2027-03/);
+    });
+    // Known rules that all pass still do not become "You can enter" in an unfinished read.
+    await withMocks({ script: [start[0], ['check_eligibility', { facts: { min_age: 18, format: 'online' } }], 'I am done.'] }, async () => {
+      const { report: r } = await runScout({ url: site.rules, profile, strategy: 'optimized', now });
+      assert.equal(r.partial, true);
+      assert.equal(r.eligibility.verdict, 'unclear');
+      assert.equal(r.eligibility.reasons.length, 2);
+    });
+  } finally {
+    await site.close();
+  }
+});
+
 test('a report sent before any page was read is refused', () =>
   withMocks({ skipFetch: true }, async ({ pages, llm }) => {
     const out = await runScout({ url: `${pages.base}/lighthouse`, profile, strategy: 'optimized', now });
