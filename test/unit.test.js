@@ -152,3 +152,15 @@ test('cached input tokens are priced at the cached rate', () => {
   assert.equal(costUsd(1_000_000, 0, 1_000_000).toFixed(2), '0.17');
   assert.equal(costUsd(1_000_000, 1_000_000, 500_000).toFixed(2), '0.96');
 });
+
+test('focusText drops repeated rules and keeps the eligibility section', () => {
+  const filler = Array.from({ length: 30 }, (_, i) => `## Terms ${i}\nWinners must follow submission rule ${i} and all prize terms, or the prize may be given to another team member. ${'x'.repeat(300)}`).join('\n');
+  const eligibility = '## Eligibility Restrictions\nCash prizes go only to U.S. citizens and permanent residents.';
+  const seen = new Set();
+  const first = focusText(`Intro\n${filler}\n${filler}\n${eligibility}`, 4000, seen);
+  assert.match(first.text, /Cash prizes go only to U\.S\. citizens/);
+  const longLines = first.text.split('\n').filter((l) => l.length > 60);
+  assert.equal(new Set(longLines).size, longLines.length, 'nothing is sent twice');
+  const second = focusText(`Rules\n${filler}\n${filler}`, 4000, seen);
+  assert.ok(!longLines.some((l) => second.text.includes(l)), 'nothing from the first page is sent again');
+});

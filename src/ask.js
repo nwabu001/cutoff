@@ -3,7 +3,7 @@
 // scout run and the questions after it as one chat.
 import * as Sentry from '@sentry/node';
 import { DateTime } from 'luxon';
-import { chat } from './llm.js';
+import { chat, friendlyError } from './llm.js';
 import { fetchHtml } from './tools/fetchPage.js';
 import { extractPage } from './tools/extract.js';
 import { allowedPages, NOT_LINKED } from './tools/allowedPages.js';
@@ -141,7 +141,7 @@ export async function runFollowUp(opts) {
       } catch (err) {
         markError(span, String(err.code || err.status || 'followup_error'), err.message);
         Sentry.captureException(err);
-        return { ok: false, error: { code: String(err.code || err.status || 'followup_error'), message: err.message } };
+        return { ok: false, error: { code: String(err.code || err.status || 'followup_error'), message: friendlyError(err) } };
       }
     });
   });

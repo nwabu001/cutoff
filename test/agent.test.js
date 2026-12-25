@@ -7,6 +7,7 @@ import { resetClient } from '../src/llm.js';
 import http from 'node:http';
 import { runScout } from '../src/agent.js';
 import { runFollowUp } from '../src/ask.js';
+import { friendlyError } from '../src/llm.js';
 import { cleanPastedText } from '../src/tools/pastedText.js';
 import { clearFetchCache } from '../src/tools/fetchPage.js';
 
@@ -165,13 +166,18 @@ test('the agent cannot leave the pages it was given, in a read or a follow-up', 
   }
 });
 
-test('a model that keeps refetching one page loses the tool and still reports', () =>
+test('a model that keeps refetching one page is moved to a clean report stage', () =>
   withMocks({ refetch: true }, async ({ pages, llm }) => {
     const out = await runScout({ url: `${pages.base}/lighthouse`, profile, strategy: 'optimized', now });
     assert.equal(out.ok, true, JSON.stringify(out.error));
     assert.equal(out.stats.duplicate_fetches, 2);
     assert.equal(out.stats.fetches, 1);
-    assert.equal(llm.requests.at(-1).tools.some((t) => t.function.name === 'fetch_page'), false);
+    assert.equal(out.stats.rejected_tool_calls, 0);
+    const last = llm.requests.at(-1);
+    assert.deepEqual(last.tools.map((t) => t.function.name), ['submit_report']);
+    assert.doesNotMatch(JSON.stringify(last.messages), /fetch_page|resolve_deadline/, 'no trace of tools it can no longer call');
+    assert.match(last.messages[1].content, /Entries close December 27/, 'the page text comes along');
+    assert.equal(out.report.deadline.deadline_utc, '2026-12-28T07:59:00Z');
   }));
 
 test('a report sent before any page was read is refused', () =>
@@ -196,3 +202,10 @@ test('pasted text replaces the blocked page, in a read and a follow-up', () =>
     assert.equal(ask.ok, true);
     assert.match(llm.requests[before + 1].messages.find((m) => m.role === 'tool').content, /up to four members/);
   }));
+
+test('a provider limit is explained without the provider message', () => {
+  const err = (status, wait) => Object.assign(new Error('Rate limit reached in organization org_secret'), { status, headers: new Headers(wait ? { 'retry-after': wait } : {}) });
+  assert.match(friendlyError(err(429, '20')), /in a minute/);
+  assert.match(friendlyError(err(429, '864')), /about 15 minutes/);
+  assert.doesNotMatch(friendlyError(err(500)), /org_secret/);
+});

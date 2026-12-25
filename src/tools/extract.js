@@ -116,14 +116,26 @@ const KEYWORDS = [
   [/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{4}-\d{2}-\d{2}/i, 4],
 ];
 
+const REPEAT_MIN_CHARS = 60;
+// A section with one of these headings is what the reader came for.
+const KEY_HEADING = /^## .*(eligib|who can|deadline|key dates|timeline|important dates)/i;
+
 /**
  * Keep the parts of a page that answer "when, who, what to submit".
  * Headings and the opening are always kept; other chunks are ranked by
  * keyword score and returned in page order until the budget is spent.
+ * `seen` holds the long lines the model already has: sites repeat their rules
+ * inside a page and across pages, and repeats would push out the part it needs.
  */
-export function focusText(text, maxChars = 9000) {
+export function focusText(text, maxChars = 9000, seen = new Set()) {
   if (text.length <= maxChars) return { text, truncated: false };
-  const lines = text.split('\n');
+  const known = new Set(seen);
+  const lines = text.split('\n').filter((line) => {
+    if (line.length < REPEAT_MIN_CHARS) return true;
+    if (known.has(line)) return false;
+    known.add(line);
+    return true;
+  });
   const chunks = [];
   let current = [];
   for (const line of lines) {
@@ -142,8 +154,10 @@ export function focusText(text, maxChars = 9000) {
   const scored = chunks.map((c, i) => {
     let score = 0;
     for (const [re, w] of KEYWORDS) if (re.test(c)) score += w;
+    score /= Math.sqrt(Math.max(c.length, 80) / 80);
+    if (KEY_HEADING.test(c) && c.includes('\n')) score += 10;
     if (i === 0) score += 100;
-    return { i, c, score: score / Math.sqrt(Math.max(c.length, 80) / 80) };
+    return { i, c, score };
   });
   const picked = new Set();
   let used = 0;
@@ -162,7 +176,9 @@ export function focusText(text, maxChars = 9000) {
     out.push(s.c);
     last = s.i;
   }
-  return { text: out.join('\n'), truncated: true };
+  const focused = out.join('\n');
+  for (const line of focused.split('\n')) if (line.length >= REPEAT_MIN_CHARS) seen.add(line);
+  return { text: focused, truncated: true };
 }
 
 const RULE_LINK = /rule|terms|eligib|faq|official|guideline|details|resources|schedule|timeline|prize|judg/i;

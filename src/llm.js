@@ -20,6 +20,25 @@ export function resetClient() {
   client = undefined;
 }
 
+/** The provider checked the model's tool call and refused it. */
+export function isRejectedToolCall(err) {
+  return err.status === 400 && (err.code === 'tool_use_failed' || /tool call validation failed/i.test(err.message));
+}
+
+/** What to tell the user. Provider messages can name the account, so they are never shown as they are. */
+export function friendlyError(err) {
+  if (isRejectedToolCall(err)) return 'The model kept sending broken tool calls. Try again.';
+  if (err.status === 401) return 'The model provider rejected the API key.';
+  if (err.status === 429) {
+    const seconds = Number(err.headers?.get?.('retry-after')) || 0;
+    if (seconds <= 90) return 'The model provider is rate limiting requests. Try again in a minute.';
+    return `Cutoff has used up its model requests for now. Try again in about ${Math.ceil(seconds / 60)} minutes.`;
+  }
+  if (err.status === 413 || /context|too long|maximum.*tokens/i.test(err.message)) return 'The page was too long for the model.';
+  if (err.status) return `The model provider returned an error (HTTP ${err.status}). Try again.`;
+  return err.message || 'Something went wrong.';
+}
+
 /** Cached input tokens are part of inputTokens, but the provider bills them at a lower rate. */
 export function costUsd(inputTokens, outputTokens, cachedTokens = 0) {
   const fresh = inputTokens - cachedTokens;

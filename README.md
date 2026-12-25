@@ -44,7 +44,7 @@ The first version of the agent is kept as `CUTOFF_STRATEGY=baseline`, and every 
 | Broken tool calls | End the run | Repaired, or sent back to the model as an error, also when the provider refuses them |
 | Pages it may open | The link you gave and links found on pages it read | The same |
 | Linked pages it could not open | Not mentioned | Named in the report, and confidence is lowered |
-| Loops | 12 steps, refetches allowed | 8 steps, 3 fetches, no repeats, last step must submit |
+| Loops | 12 steps, refetches allowed | 8 steps, 3 fetches; repeat fetches move the run to a clean, report-only request |
 | Independent tools | One after another | In parallel |
 
 ## Run it in three commands
@@ -55,7 +55,7 @@ cp .env.example .env    # add LLM_API_KEY (Groq) and SENTRY_DSN
 npm run dev             # http://localhost:3000
 ```
 
-Checks: `npm test` (34 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
+Checks: `npm test` (36 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
 
 ## Architecture
 
