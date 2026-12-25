@@ -33,6 +33,9 @@ export function searchChunks(text, query, limit = 5) {
     .map((x) => x.c);
 }
 
+/** gpt-oss adds citation marks such as 【0†L1-L4】 that point at nothing the user can open. */
+export const cleanAnswer = (text) => String(text || '').replace(/\s*【[^】]*】/g, '').trim();
+
 const TOOLS = [
   {
     type: 'function',
@@ -100,7 +103,7 @@ export async function runFollowUp(opts) {
           messages.push({ role: 'assistant', content: res.message.content || null, ...(calls.length ? { tool_calls: calls } : {}) });
           if (!calls.length) {
             span?.setAttributes({ 'cutoff.total_input_tokens': tokensIn, 'cutoff.total_output_tokens': tokensOut });
-            return { ok: true, answer: res.message.content || '', tokens: { input: tokensIn, output: tokensOut } };
+            return { ok: true, answer: cleanAnswer(res.message.content), tokens: { input: tokensIn, output: tokensOut } };
           }
           for (const call of calls) {
             const name = call.function?.name;

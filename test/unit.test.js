@@ -7,7 +7,7 @@ import { checkEligibility } from '../src/tools/eligibility.js';
 import { isPrivateAddress, validateUrl, fetchHtml } from '../src/tools/fetchPage.js';
 import { extractPage, focusText, rankLinks } from '../src/tools/extract.js';
 import { validateReport } from '../src/report.js';
-import { searchChunks } from '../src/ask.js';
+import { cleanAnswer, searchChunks } from '../src/ask.js';
 import { allowedPages } from '../src/tools/allowedPages.js';
 import { cleanPastedText, linksInText } from '../src/tools/pastedText.js';
 import { config } from '../src/config.js';
@@ -163,4 +163,9 @@ test('focusText drops repeated rules and keeps the eligibility section', () => {
   assert.equal(new Set(longLines).size, longLines.length, 'nothing is sent twice');
   const second = focusText(`Rules\n${filler}\n${filler}`, 4000, seen);
   assert.ok(!longLines.some((l) => second.text.includes(l)), 'nothing from the first page is sent again');
+});
+
+test('follow-up answers lose the model\'s own citation marks', () => {
+  assert.equal(cleanAnswer('Teams of up to four【0†L1-L4】. Solo is fine.'), 'Teams of up to four. Solo is fine.');
+  assert.equal(cleanAnswer(null), '');
 });
