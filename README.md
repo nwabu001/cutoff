@@ -4,7 +4,7 @@
 
 **Cutoff tells builders the real deadline of any hackathon in their own timezone, whether they can enter, and what to submit, from one pasted link.** It is an AI agent traced end to end with Sentry Agent Tracing, and it was built for the [Sentry Agent Tracing Challenge](https://dev.to/challenges/sentry-2026-12-02) on DEV.
 
-Live app, write-up and demo video: links coming before the challenge closes.
+[Live app](https://cutoff-app.onrender.com) (no login) · [Write-up on DEV](https://dev.to/nsol/a-website-blocked-my-ai-agent-it-went-through-a-public-proxy-and-never-told-me-1km5) · [Two-minute video](https://www.youtube.com/watch?v=kmMTaje_Ya4)
 
 ## The problem
 
@@ -55,7 +55,7 @@ cp .env.example .env    # add LLM_API_KEY (Groq) and SENTRY_DSN
 npm run dev             # http://localhost:3000
 ```
 
-Checks: `npm test` (40 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
+Checks: `npm test` (42 tests: unit, agent, Sentry spans, API, the web page driven like a user, and the demo path three times), `npm run lint`, `npm run e2e -- <url of a running app>`, `npm run bench`.
 
 ## Architecture
 

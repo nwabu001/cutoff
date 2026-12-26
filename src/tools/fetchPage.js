@@ -128,7 +128,7 @@ function requestOnce(url) {
       },
     );
     req.on('timeout', () => req.destroy(new FetchError('The page took too long to answer.', 'timeout')));
-    req.on('error', (e) => reject(e instanceof FetchError ? e : new FetchError(`Could not reach the page: ${e.code || e.message}`, e.code || 'network_error')));
+    req.on('error', (e) => reject(e instanceof FetchError ? e : new FetchError(e.code === 'ENOTFOUND' ? 'There is no website at that address. Check the link for a typo.' : `Could not reach the page: ${e.code || e.message}`, e.code || 'network_error')));
     req.end();
   });
 }

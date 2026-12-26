@@ -44,7 +44,7 @@ const COUNTRIES = ['Nigeria', 'Ghana', 'Kenya', 'South Africa', 'Egypt', 'Morocc
 /* ---------- boot ---------- */
 async function boot() {
   $('#countries').innerHTML = COUNTRIES.map((c) => `<option value="${esc(c)}">`).join('');
-  const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [browserTz, 'UTC'];
+  const zones = typeof Intl.supportedValuesOf === 'function' ? [...new Set([browserTz, ...Intl.supportedValuesOf('timeZone'), 'UTC'])] : [browserTz, 'UTC'];
   $('#tz-select').innerHTML = zones.map((z) => `<option value="${esc(z)}">${esc(z.replace(/_/g, ' '))}</option>`).join('');
   renderProfileChip();
   renderQueue();

@@ -26,13 +26,35 @@ export function normCountry(c) {
 const EU = ['austria', 'belgium', 'bulgaria', 'croatia', 'cyprus', 'czechia', 'denmark', 'estonia', 'finland', 'france', 'germany', 'greece', 'hungary', 'ireland', 'italy', 'latvia', 'lithuania', 'luxembourg', 'malta', 'netherlands', 'poland', 'portugal', 'romania', 'slovakia', 'slovenia', 'spain', 'sweden'];
 const AFRICA = ['nigeria', 'ghana', 'kenya', 'south africa', 'egypt', 'ethiopia', 'tanzania', 'uganda', 'rwanda', 'morocco', 'algeria', 'tunisia', 'senegal', 'cameroon', "cote d'ivoire", 'zambia', 'zimbabwe', 'botswana', 'namibia', 'malawi', 'mozambique', 'angola', 'benin', 'togo', 'sierra leone', 'liberia', 'gambia', 'mali', 'niger', 'burkina faso', 'sudan', 'somalia', 'libya'];
 
+const WORLDWIDE = ['worldwide', 'global', 'all countries', 'everyone', 'anywhere'];
+const isWorldwide = (list) => (list || []).some((c) => WORLDWIDE.includes(normCountry(c)));
+
+// "Citizens of Designated Countries can participate" points at a list kept somewhere else.
+const LIST_ELSEWHERE = /\b(?:designated|eligible|approved|qualifying) countr(?:y|ies)\b/i;
+
+/**
+ * Add the page's own sentence about a country list it does not spell out, so
+ * the verdict cannot say "you can enter" about a rule nobody checked.
+ */
+export function withCountryRule(facts = {}, pages = []) {
+  const named = (facts.allowed_countries || []).filter((c) => !LIST_ELSEWHERE.test(c));
+  if (named.length && !isWorldwide(named)) return facts;
+  for (const page of pages) {
+    const line = String(page.text || '').split('\n').find((l) => LIST_ELSEWHERE.test(l));
+    if (!line) continue;
+    const sentence = line.split(/(?<=[.!?])\s+(?=[A-Z])/).find((s) => LIST_ELSEWHERE.test(s)) || line;
+    return { ...facts, allowed_countries: named, country_rule: sentence.trim().slice(0, 300) };
+  }
+  return facts;
+}
+
 function inList(country, list) {
   const c = normCountry(country);
   return (list || []).some((raw) => {
     const x = normCountry(raw);
     if (!x) return false;
     if (x === c) return true;
-    if (['worldwide', 'global', 'all countries', 'everyone', 'anywhere'].includes(x)) return true;
+    if (WORLDWIDE.includes(x)) return true;
     if (x === 'european union' || x === 'europe') return EU.includes(c);
     if (x === 'africa') return AFRICA.includes(c);
     return false;
@@ -61,6 +83,7 @@ export function checkEligibility(facts = {}, profile = {}) {
   let blocked = false;
   let prizesBlocked = false;
   let unclear = false;
+  let countryUnchecked = false;
   const add = (ok, text) => reasons.push({ ok, text });
 
   const age = Number(profile.age);
@@ -97,12 +120,22 @@ export function checkEligibility(facts = {}, profile = {}) {
       blocked = true;
       add(false, `People in ${country} cannot enter.`);
     } else if (Array.isArray(facts.allowed_countries) && facts.allowed_countries.length) {
-      if (inList(country, facts.allowed_countries)) add(true, `${country} is on the list of allowed countries.`);
+      if (isWorldwide(facts.allowed_countries)) {
+        // Nothing to say when a sentence on the page points at a country list: that is added below.
+        if (!facts.country_rule) add(true, 'No country limit found on the pages Cutoff read.');
+      } else if (inList(country, facts.allowed_countries)) add(true, `${country} is on the list of allowed countries.`);
       else {
         blocked = true;
         add(false, `Only open to: ${facts.allowed_countries.slice(0, 8).join(', ')}.`);
       }
     } else if (facts.excluded_countries?.length) add(true, `${country} is not on the excluded list.`);
+
+    // Someone who can win can also enter.
+    if (facts.country_rule && !(facts.prize_allowed_countries?.length && inList(country, facts.prize_allowed_countries))) {
+      unclear = true;
+      countryUnchecked = true;
+      add(null, `Check that ${country} is on the list this rule means: "${facts.country_rule}"`);
+    }
 
     if (Array.isArray(facts.prize_excluded_countries) && inList(country, facts.prize_excluded_countries)) {
       prizesBlocked = true;
@@ -111,7 +144,7 @@ export function checkEligibility(facts = {}, profile = {}) {
       prizesBlocked = true;
       add(false, `Prizes are only for citizens or residents of: ${facts.prize_allowed_countries.slice(0, 8).join(', ')}.`);
     }
-  } else if ([facts.allowed_countries, facts.excluded_countries, facts.prize_excluded_countries, facts.prize_allowed_countries].some((list) => list?.length)) {
+  } else if ([facts.allowed_countries, facts.excluded_countries, facts.prize_excluded_countries, facts.prize_allowed_countries, facts.country_rule].some((list) => list?.length)) {
     unclear = true;
     add(null, 'Country rules apply. Add your country to your profile to check them.');
   }
@@ -147,5 +180,6 @@ export function checkEligibility(facts = {}, profile = {}) {
     prizes_blocked: 'You can enter but cannot win prizes.',
     unclear: 'Probably fine, but check the points marked below.',
   }[verdict];
+  if (verdict === 'prizes_blocked' && countryUnchecked) return { verdict, summary: 'You cannot win prizes. Check below whether you can enter at all.', reasons };
   return { verdict, summary, reasons };
 }

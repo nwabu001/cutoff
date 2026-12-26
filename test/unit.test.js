@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cleanDsn } from '../src/config.js';
 import { costUsd } from '../src/llm.js';
 import { resolveDeadline, parseZone } from '../src/tools/deadline.js';
-import { checkEligibility } from '../src/tools/eligibility.js';
+import { checkEligibility, withCountryRule } from '../src/tools/eligibility.js';
 import { isPrivateAddress, validateUrl, fetchHtml } from '../src/tools/fetchPage.js';
 import { extractPage, focusText, rankLinks } from '../src/tools/extract.js';
 import { validateReport } from '../src/report.js';
@@ -64,6 +64,31 @@ test('eligibility verdicts', () => {
   assert.equal(checkEligibility({ format: 'online', solo_allowed: false }, nigeria).verdict, 'ineligible');
   assert.equal(checkEligibility({ format: 'online', allowed_countries: ['Africa'] }, nigeria).verdict, 'eligible');
   assert.equal(checkEligibility({ format: 'online', min_age: 18 }, { country: 'Nigeria' }).verdict, 'unclear');
+});
+
+test('it never claims a country list the rules do not have', () => {
+  const texts = (facts, p = nigeria) => checkEligibility(facts, p).reasons.map((r) => r.text).join(' ');
+  assert.doesNotMatch(texts({ allowed_countries: ['worldwide'], format: 'online' }), /list of allowed/);
+  assert.match(texts({ allowed_countries: ['worldwide'], format: 'online' }), /No country limit found/);
+  assert.match(texts({ allowed_countries: ['Nigeria', 'Ghana'], format: 'online' }), /Nigeria is on the list of allowed countries/);
+});
+
+test('a rule that points at a country list elsewhere is shown, not skipped', () => {
+  // Word for word from the DrivenData page on 26 Dec 2026.
+  const rule = 'Foreign nationals who are citizens of FAR 52.225-5 Designated Countries can participate, and can join a winning team if they work for, or study at, an eligible U.S. organization, but they cannot receive prize money themselves.';
+  const pages = [{ text: `## Prize eligibility\nFederal grantees and contractors can participate. ${rule} See the full eligibility rules for details.` }];
+  const facts = withCountryRule({ allowed_countries: ['worldwide'], prize_allowed_countries: ['United States'], format: 'online' }, pages);
+  const out = checkEligibility(facts, nigeria);
+  assert.equal(out.verdict, 'prizes_blocked');
+  assert.doesNotMatch(out.summary, /You can enter/);
+  assert.ok(out.reasons.some((r) => r.ok === null && r.text.includes(rule)));
+  assert.equal(checkEligibility(withCountryRule({ format: 'online' }, pages), nigeria).verdict, 'unclear');
+  assert.equal(checkEligibility(withCountryRule({ format: 'online' }, pages), { age: 30 }).verdict, 'unclear');
+  assert.equal(checkEligibility(facts, { ...nigeria, country: 'United States' }).verdict, 'eligible');
+  // A page without such a rule, or with its countries named, is left as it was.
+  assert.equal(checkEligibility(withCountryRule({ allowed_countries: ['worldwide'], format: 'online' }, [{ text: 'Open worldwide.' }]), nigeria).verdict, 'eligible');
+  const listed = { allowed_countries: ['Nigeria'], format: 'online' };
+  assert.equal(withCountryRule(listed, pages), listed);
 });
 
 test('a rule the profile already settles does not make the verdict unclear', () => {

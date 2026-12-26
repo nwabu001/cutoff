@@ -11,7 +11,7 @@ import { chat, friendlyError, isRejectedToolCall } from './llm.js';
 import { fetchHtml } from './tools/fetchPage.js';
 import { extractPage, focusText, rankLinks, estimateTokens } from './tools/extract.js';
 import { resolveDeadline, formatLocal } from './tools/deadline.js';
-import { checkEligibility } from './tools/eligibility.js';
+import { checkEligibility, withCountryRule } from './tools/eligibility.js';
 import { allowedPages, NOT_LINKED } from './tools/allowedPages.js';
 import { linksInText } from './tools/pastedText.js';
 import { buildPartialReport } from './partialReport.js';
@@ -387,7 +387,7 @@ export async function runScout(opts) {
               }
 
               if (name === 'check_eligibility' && strategy === 'optimized') {
-                const out = checkEligibility(args.facts || args, profile);
+                const out = checkEligibility(withCountryRule(args.facts || args, pages), profile);
                 eligibility = out;
                 factsFound = args.facts || args;
                 tspan?.setAttribute('cutoff.verdict', out.verdict);
@@ -442,7 +442,7 @@ export async function runScout(opts) {
           Sentry.captureException(err, { level: 'warning', tags: { 'cutoff.strategy': strategy, 'cutoff.error_code': stopped, 'cutoff.partial_report': 'true' } });
         }
 
-        const final = finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, url: opts.url, unread: stats.errors.filter((e) => e.tool === 'fetch_page'), pasted: Boolean(pageText) });
+        const final = finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, pages, url: opts.url, unread: stats.errors.filter((e) => e.tool === 'fetch_page'), pasted: Boolean(pageText) });
         const summary = summarize(stats, started);
         span?.setAttributes({
           'cutoff.model_calls': stats.model_calls,
@@ -465,10 +465,12 @@ export async function runScout(opts) {
         emit({ type: 'done', ...out });
         return out;
       } catch (err) {
-        const code = err.code || err.status || 'agent_error';
+        // The visitor pressed Stop or closed the page: not an error in Cutoff.
+        const cancelled = Boolean(opts.signal?.aborted);
+        const code = cancelled ? 'cancelled' : err.code || err.status || 'agent_error';
         markError(span, String(code), err.message);
         // A site that refuses robots is not a bug in Cutoff: the trace keeps it, but it opens no issue.
-        if (code !== 'page_unreadable') Sentry.captureException(err, { tags: { 'cutoff.strategy': strategy, 'cutoff.error_code': String(code) } });
+        if (!cancelled && code !== 'page_unreadable') Sentry.captureException(err, { tags: { 'cutoff.strategy': strategy, 'cutoff.error_code': String(code) } });
         const out = { ok: false, conversationId, strategy, error: { code: String(code), message: friendlyError(err), ...(err.canPaste ? { can_paste: true } : {}) }, stats: summarize(stats, started) };
         emit({ type: 'error', ...out });
         return out;
@@ -487,7 +489,7 @@ function summarize(stats, started) {
   return { ...stats, cost_usd: Number(stats.cost_usd.toFixed(6)), total_ms: Date.now() - started };
 }
 
-function finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, url, unread = [], pasted = false }) {
+function finalizeReport({ report, strategy, profile, now, resolved, eligibility, toolTimezoneHint, pages = [], url, unread = [], pasted = false }) {
   const r = { ...report, url };
   if (strategy === 'optimized') {
     if (pasted) r.warnings = ['Cutoff read the text you pasted, not the live page. Check the page for later changes.', ...(Array.isArray(r.warnings) ? r.warnings : [])];
@@ -507,7 +509,7 @@ function finalizeReport({ report, strategy, profile, now, resolved, eligibility,
       const reg = resolveDeadline({ deadline_text: r.registration_deadline_text, timezone_hint: r.deadline_timezone_hint, user_timezone: profile.timezone, reference_iso: now.toISO() });
       if (reg.ok) r.registration_deadline = reg;
     }
-    r.eligibility = checkEligibility(r.eligibility_facts || {}, profile) || eligibility;
+    r.eligibility = checkEligibility(withCountryRule(r.eligibility_facts || {}, pages), profile) || eligibility;
     // An unfinished read cannot promise that you can enter: a rule it never reached may say otherwise.
     if (r.partial && ['eligible', 'unclear'].includes(r.eligibility.verdict)) {
       r.eligibility = { ...r.eligibility, verdict: 'unclear', summary: r.eligibility.reasons.length ? 'Not fully checked. Read the rules before you enter.' : 'Cutoff did not get to check if you can enter.' };
