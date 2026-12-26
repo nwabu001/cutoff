@@ -66,6 +66,25 @@ test('eligibility verdicts', () => {
   assert.equal(checkEligibility({ format: 'online', min_age: 18 }, { country: 'Nigeria' }).verdict, 'unclear');
 });
 
+test('a rule the profile already settles does not make the verdict unclear', () => {
+  const me = { country: 'Nigeria', age: 30, online_only: true, team_mode: 'solo' };
+  const verdict = (point, profile = me) => checkEligibility({ format: 'online', allowed_countries: ['worldwide'], unclear_points: [point] }, profile).verdict;
+  // Word for word from live runs on 26 Dec 2026.
+  const language = 'Non-English submissions are eligible for a completion badge but not eligible for prizes';
+  const majority = 'Eligibility requires entrant to be at least the age of majority in their country, but exact age not specified';
+  assert.equal(verdict(language), 'eligible');
+  assert.equal(verdict(majority), 'eligible');
+  assert.ok(checkEligibility({ unclear_points: [language] }, me).reasons.some((r) => r.text.includes(language)), 'the rule is still shown');
+  // Anything the profile does not settle stays unclear.
+  assert.equal(verdict(majority, { ...me, age: 19 }), 'unclear');
+  assert.equal(verdict(majority, { ...me, age: undefined }), 'unclear');
+  assert.equal(verdict('Above the age of majority; excluded countries are not listed'), 'unclear');
+  assert.equal(verdict('Non-English speaking countries may have other rules'), 'unclear');
+  assert.equal(verdict('Excluded countries not listed (standard exceptions only mentioned)'), 'unclear');
+  // It never turns a refusal into a yes.
+  assert.equal(checkEligibility({ format: 'online', excluded_countries: ['Nigeria'], unclear_points: [language] }, me).verdict, 'ineligible');
+});
+
 test('private and odd addresses are blocked', async () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.1.1', '::1', 'fd00::1', '::ffff:127.0.0.1', '0.0.0.0']) assert.equal(isPrivateAddress(ip), true, ip);
   for (const ip of ['8.8.8.8', '104.16.0.1', '2606:4700::1111']) assert.equal(isPrivateAddress(ip), false, ip);

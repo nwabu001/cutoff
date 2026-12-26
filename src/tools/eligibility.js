@@ -39,6 +39,19 @@ function inList(country, list) {
   });
 }
 
+// The age of majority is 21 or lower everywhere, so a rule that only names it is settled from 21 up.
+const HIGHEST_AGE_OF_MAJORITY = 21;
+// A point that also mentions one of these may hide a second rule, so it stays unclear.
+const OTHER_RULE = /exclu|prohibit|sanction|citizen|student|employ|visa|invit|\bprior\b/i;
+
+/** The model sometimes lists a rule as unclear when the profile, or the entry's language, already settles it. */
+function settledPoint(point, age) {
+  if (OTHER_RULE.test(point)) return null;
+  if (/age of majority|legal age/i.test(point)) return age >= HIGHEST_AGE_OF_MAJORITY ? `You are over the age of majority: ${point}` : null;
+  if (/\bnon[- ]english\b/i.test(point)) return /countr|resid|\bage\b/i.test(point) ? null : `Fine if your entry is in English: ${point}`;
+  return null;
+}
+
 /**
  * @param {object} facts what the rules say, as read by the agent
  * @param {{ country?: string, age?: number, is_student?: boolean, online_only?: boolean, team_mode?: 'solo'|'team' }} profile
@@ -118,9 +131,13 @@ export function checkEligibility(facts = {}, profile = {}) {
     unclear = true;
     add(null, 'Entering costs money. Decide whether it is worth it.');
   }
-  if (facts.unclear_points?.length) {
-    unclear = true;
-    for (const u of facts.unclear_points.slice(0, 3)) add(null, `Unclear in the rules: ${u}`);
+  for (const point of (facts.unclear_points || []).slice(0, 3)) {
+    const settled = settledPoint(String(point), age);
+    if (settled) add(true, settled);
+    else {
+      unclear = true;
+      add(null, `Unclear in the rules: ${point}`);
+    }
   }
 
   const verdict = blocked ? 'ineligible' : prizesBlocked ? 'prizes_blocked' : unclear || !reasons.length ? 'unclear' : 'eligible';
